@@ -38,7 +38,7 @@ export const ARENA = {
   wallH: 1.25,
   /** The hall's outer wall: tall enough to read, faded by the camera when it
    *  comes between the camera and the player (DOROKEI-style occlusion). */
-  outerH: 2.8,
+  outerH: 3.6,
   wallT: 0.8,
   /** The ice ridge in the gap: tall enough to hide the other hall. */
   ridgeH: 8,
@@ -54,22 +54,57 @@ export const FROZEN_CAM = {
   speed: 13,
 };
 
-/** Third-person chase camera (Build 38: DOROKEI-style, steeper and aware). */
+/**
+ * Third-person chase camera.
+ *
+ * Build 39 (look pass): a wide Roblox-style orbit camera instead of a fixed
+ * high angle. The player owns the yaw with a right-screen drag, the camera sits
+ * at shoulder height behind them and pulls in when a wall would come between
+ * them. Movement is camera-relative, so "up" always walks into the picture.
+ */
 export const CAMERA = {
-  /** Height above the floor in the normal chase view. */
-  height: 11.8,
-  /** How far behind the player the camera sits. */
-  behind: 9.2,
+  /** Distance from the player's chest to the camera. */
+  distance: 6.4,
+  /** Closest the camera may be pushed by a wall. */
+  minDistance: 1.9,
+  /** Elevation of the camera above the pivot, in radians. */
+  pitch: 0.24,
+  pitchMin: 0.02,
+  pitchMax: 0.95,
+  /** The pivot: where the camera looks, above the actor's feet. */
+  lookHeight: 1.38,
+  /** Drag sensitivity, radians per CSS pixel. */
+  orbitSensitivity: 0.0062,
+  pitchSensitivity: 0.0042,
   /** How far the camera leads the player in the direction of travel. */
-  lead: 1.1,
+  lead: 0.9,
+  /** After this long without a camera drag the view eases behind the runner. */
+  autoAlignMs: 1300,
+  autoAlignRate: 1.5,
+  /** How quickly the chase position follows (per second, exponential). */
+  followRate: 9,
+  /** Keep this much air between the camera and the wall it backs into. */
+  collisionPad: 0.42,
+  /** Height of the point a collision ray is tested at, above the floor. */
+  collisionHeight: 1.2,
   /** Overhead (frozen / top) view. */
-  topHeight: 21,
+  topHeight: 17,
   topBehind: 6.5,
   /** A tall prop between camera and player fades to this opacity. */
   occludedOpacity: 0.26,
   /** Within this distance of a tall prop the camera rises a little. */
   liftRange: 7,
-  lift: 2.6,
+  lift: 2.2,
+};
+
+/** The look controls (right-hand drag + left-hand stick). */
+export const CONTROLS = {
+  /** Below this fraction of the stick radius the thumb is resting, not moving. */
+  deadZone: 0.16,
+  /** Distance (px) the knob travels from the centre to full speed. */
+  stickRadius: 48,
+  /** A drag must move this many px before it counts as a camera look. */
+  lookSlop: 3,
 };
 
 /** Player / actor. */

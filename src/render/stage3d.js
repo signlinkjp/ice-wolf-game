@@ -18,7 +18,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { ARENA } from '../config.js';
 import { wallsForFloor, floorRects } from '../core/geometry.js';
 import { t } from '../i18n.js';
-import { standard, surface, glow, labelTexture } from './materials.js';
+import { standard, glow, labelTexture, studTexture, brickTexture, blockTexture } from './materials.js';
 
 const WALL_H = ARENA.wallH;
 
@@ -69,6 +69,8 @@ function signSprite(text, { color = '#ffffff', background = 'rgba(12,28,52,0.84)
     transparent: true,
     depthWrite: false,
   });
+  // A sign's lettering is a one-off canvas: dispose it with the sign.
+  mat.userData.ownsMap = true;
   const sprite = new THREE.Sprite(mat);
   sprite.scale.set(w, h, 1);
   return sprite;
@@ -88,16 +90,28 @@ function makeSign(parent, key, params, y, opts = {}) {
 
 function makeFloors(stage) {
   const group = new THREE.Group();
-  const floorTex = surface(stage.tex.floor, stage.palette.floor, 0.22, 12, 9);
+  // Build 39: drawn toy-brick tiles instead of a photo texture, so the floor is
+  // bright, the grid is crisp and the studs give the ice a real surface.
+  const floorTex = studTexture(stage.palette.floor, {
+    repeatX: 6,
+    repeatY: 5,
+    accent: stage.palette.accent,
+  });
   // The 2F hall gets a tint of the stage accent so the two halls never look
   // like one room: the shape is each stage's signature.
   const upperTint = new THREE.Color(stage.palette.deck)
-    .lerp(new THREE.Color(stage.palette.accent), 0.34)
+    .lerp(new THREE.Color(stage.palette.accent), 0.28)
     .getStyle();
-  const upperTex = surface(stage.tex.floor, upperTint, 0.2, 12, 9);
-  const ice = standard({ map: floorTex, color: '#ffffff', roughness: 0.38, metalness: 0.04 });
-  const upper = standard({ map: upperTex, color: '#ffffff', roughness: 0.42 });
-  const rimMat = standard({ color: stage.palette.cap, roughness: 0.9 });
+  const upperTex = studTexture(upperTint, { repeatX: 6, repeatY: 5 });
+  const ice = standard({ map: floorTex, color: '#ffffff', roughness: 0.52, metalness: 0.02 });
+  const upper = standard({ map: upperTex, color: '#ffffff', roughness: 0.55 });
+  const rimMat = standard({
+    map: blockTexture(stage.palette.cap),
+    color: '#ffffff',
+    roughness: 0.9,
+    emissive: stage.palette.cap,
+    emissiveIntensity: 0.16,
+  });
 
   for (const floor of [1, 2]) {
     for (const r of floorRects(stage, floor)) {
@@ -125,7 +139,7 @@ function makeFloors(stage) {
   const markMat = new THREE.MeshBasicMaterial({
     color: stage.palette.accent,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.16,
     depthWrite: false,
   });
   for (const floor of [1, 2]) {
@@ -147,7 +161,7 @@ function makeFloors(stage) {
         new THREE.MeshBasicMaterial({
           map: labelTexture(`${floor}F`, 'rgba(255,255,255,0.92)', 'rgba(8,26,46,0.22)'),
           transparent: true,
-          opacity: 0.5,
+          opacity: 0.28,
           depthWrite: false,
         }),
       );
@@ -166,22 +180,45 @@ function makeFloors(stage) {
 function makeWalls(stage) {
   const group = new THREE.Group();
   const occluders = [];
-  const wallTex = surface(stage.tex.wall, stage.palette.wall, 0.34, 2, 1);
-  const sideTex = surface(stage.tex.wall, stage.palette.wallSide, 0.3, 2, 1);
-  const capTex = surface(stage.tex.cap, stage.palette.cap, 0.25, 1, 1);
-  const innerMat = standard({ map: wallTex, color: '#ffffff', roughness: 0.8 });
-  const sideMat = standard({ map: sideTex, color: '#ffffff', roughness: 0.85 });
+  const capTex = blockTexture(stage.palette.cap);
+  const innerMat = standard({
+    map: brickTexture(stage.palette.wall, { repeatX: 4, repeatY: 1, rows: 3, cols: 6 }),
+    color: '#ffffff',
+    roughness: 0.84,
+  });
+  const sideMat = standard({
+    map: brickTexture(stage.palette.wallSide, { repeatX: 3, repeatY: 1, rows: 3, cols: 5 }),
+    color: '#ffffff',
+    roughness: 0.86,
+  });
   const pillarMats = [];
+  // One bright strip line per wall: it draws the top edge of the block, which
+  // is what makes a blocky room read at a glance. Outer walls own theirs so the
+  // camera can fade the line together with the wall.
+  const edgeMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 });
 
   for (const floor of [1, 2]) {
     for (const w of wallsForFloor(stage, floor)) {
       const outer = w.kind === 'outer';
       const h = outer ? ARENA.outerH : ARENA.wallH;
+      const along = Math.max(w.w, w.d);
       // Outer walls get their own materials so the camera can fade exactly the
       // one standing between it and the player. Inner walls are low enough to
       // never need it and share one material.
-      const wallMat = outer ? standard({ map: wallTex, color: '#ffffff', roughness: 0.8 }) : innerMat;
-      const capMat = standard({ map: capTex, color: '#ffffff', roughness: 0.95 });
+      const wallMat = outer
+        ? standard({
+          map: brickTexture(stage.palette.wall, { repeatX: Math.max(2, Math.round(along / 3)), repeatY: 1, rows: 3, cols: 5 }),
+          color: '#ffffff',
+          roughness: 0.82,
+        })
+        : innerMat;
+      const capMat = standard({
+        map: capTex,
+        color: '#ffffff',
+        roughness: 0.92,
+        emissive: stage.palette.cap,
+        emissiveIntensity: 0.22,
+      });
       const mesh = box(w.w, h, w.d, wallMat);
       mesh.position.set(w.x, h / 2, w.z);
       group.add(mesh);
@@ -190,10 +227,16 @@ function makeWalls(stage) {
       const cap = box(w.w + 0.16, 0.22, w.d + 0.16, capMat);
       cap.position.set(w.x, h + 0.09, w.z);
       group.add(cap);
+      // The lit edge of the cap.
+      const ownEdge = outer
+        ? new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 })
+        : edgeMat;
+      const edge = box(w.w + 0.22, 0.07, w.d + 0.22, ownEdge, { cast: false });
+      edge.position.set(w.x, h + 0.23, w.z);
+      group.add(edge);
 
       if (Math.max(w.w, w.d) > 4) {
         // Pilasters give long walls a rhythm instead of one flat slab.
-        const along = Math.max(w.w, w.d);
         const count = Math.max(2, Math.floor(along / 4));
         const pillarMat = new THREE.MeshStandardMaterial({ color: stage.palette.accent, roughness: 0.6 });
         pillarMats.push(pillarMat);
@@ -213,7 +256,7 @@ function makeWalls(stage) {
         const plinth = box(w.w + 0.08, 0.3, w.d + 0.08, sideMat);
         plinth.position.set(w.x, 0.15, w.z);
         group.add(plinth);
-        const stripe = box(w.w + 0.1, 0.12, w.d + 0.1, new THREE.MeshBasicMaterial({ color: stage.palette.accent }));
+        const stripe = box(w.w + 0.1, 0.14, w.d + 0.1, new THREE.MeshBasicMaterial({ color: stage.palette.accent }));
         stripe.position.set(w.x, h - 0.35, w.z);
         group.add(stripe);
       }
@@ -225,8 +268,11 @@ function makeWalls(stage) {
             hw: w.w / 2,
             hd: w.d / 2,
             h,
-            mats: [wallMat, capMat],
+            mats: [wallMat, capMat, ownEdge],
             fade: 1,
+            // A boundary wall is never "just under the lens": the camera pulls
+            // in front of it instead of hovering over its top edge.
+            always: true,
           },
         });
       }
@@ -262,7 +308,7 @@ function makeRidge(stage) {
     cone.rotation.y = i;
     group.add(cone);
   }
-  return { group, solid: { x: 0, z: 0, hw: width / 2 + 0.4, hd: length / 2, h: height, mats, fade: 1 } };
+  return { group, solid: { x: 0, z: 0, hw: width / 2 + 0.4, hd: length / 2, h: height, mats, fade: 1, always: true } };
 }
 
 /* ------------------------------------------------------------------ */
@@ -322,8 +368,8 @@ function makeStairs(stage) {
     const sign = makeSign(g, 'sign.stairs', { f: stair.toFloor }, 3.9, {
       background: 'rgba(120,72,12,0.9)',
       color: '#fff3cf',
-      w: 3.0,
-      h: 1.05,
+      w: 2.5,
+      h: 0.86,
     });
     labels.push(sign);
   }
@@ -429,8 +475,8 @@ function makeWarps(stage) {
     labels.push(makeSign(g, 'sign.warp', {}, 3.6, {
       background: 'rgba(78,16,96,0.9)',
       color: '#ffe3ff',
-      w: 2.6,
-      h: 0.92,
+      w: 2.2,
+      h: 0.78,
     }));
     spin.push({ mesh: outer, speed: 0.9 });
     spin.push({ mesh: inner, speed: -1.5 });
@@ -507,11 +553,11 @@ function makeSwitch(stage, spot, labels) {
   gem.position.y = 2.12;
   group.add(plinth, goldRing, floorRing, pillar, rim, collar, core, halo, beam, gem);
   // Build 38: the word for it, floating over the lamp, readable from far off.
-  labels.push(makeSign(group, 'sign.switch', {}, 3.45, {
+  labels.push(makeSign(group, 'sign.switch', {}, 2.95, {
     background: 'rgba(92,58,6,0.92)',
     color: '#fff1c2',
-    w: 2.9,
-    h: 1.0,
+    w: 2.0,
+    h: 0.7,
   }));
   group.position.set(spot.x, 0, spot.z);
   return { group, core, halo, beam, gem, floorRing, goldRing, spot };
@@ -607,10 +653,12 @@ function prop(stage, p) {
       break;
     }
     case 'crystal': {
-      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), standard({ color: accent, emissive: accent, emissiveIntensity: 0.3, roughness: 0.1, transparent: true, opacity: 0.85 }));
-      c.position.y = 1.1;
-      c.scale.y = 1.6;
-      g.add(c);
+      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), standard({ color: accent, emissive: accent, emissiveIntensity: 0.3, roughness: 0.1, transparent: true, opacity: 0.85 }));
+      c.position.y = 0.95;
+      c.scale.y = 1.5;
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.18, 10), standard({ color: '#e8f7ff', roughness: 0.7 }));
+      base.position.y = 0.09;
+      g.add(c, base);
       g.userData.spin = c;
       break;
     }
@@ -1045,6 +1093,9 @@ function HALL_CENTRE_LOCAL(floor) {
 function makeAmbience(stage) {
   const group = new THREE.Group();
   const id = stage.id;
+  // Additive sky effects. Seen from the overhead camera they lie right across
+  // the lens, so the stage update fades them whenever the camera climbs.
+  const skyMeshes = [];
   let update = () => {};
   const hall1 = floorRects(stage, 1)[0];
   const hall2 = floorRects(stage, 2)[0];
@@ -1093,6 +1144,7 @@ function makeAmbience(stage) {
     mist.rotation.x = -Math.PI / 2;
     mist.position.set(0, 0.4, 0);
     group.add(mist);
+    skyMeshes.push(...curtains.map((c) => c.mesh), mist);
     update = (dt, gim, now) => {
       const gust = Boolean(gim && gim.gust);
       const time = now / 1000;
@@ -1106,7 +1158,7 @@ function makeAmbience(stage) {
       }
       mistMat.opacity = gust ? 0.12 + Math.sin(time * 6) * 0.03 : 0.04;
     };
-    return { group, update };
+    return { group, update, skyMeshes };
   }
 
   if (id === 'aquarium') {
@@ -1144,6 +1196,7 @@ function makeAmbience(stage) {
       group.add(shaft);
       shafts.push({ mesh: shaft, mat, phase: x * 0.1 });
     }
+    skyMeshes.push(...shafts.map((sh) => sh.mesh));
     update = (dt, gim, now) => {
       const time = now / 1000;
       for (let s = 0; s < schools.length; s += 1) {
@@ -1158,7 +1211,7 @@ function makeAmbience(stage) {
         sh.mat.opacity = 0.055 + Math.sin(time * 0.7 + sh.phase) * 0.025;
       }
     };
-    return { group, update };
+    return { group, update, skyMeshes };
   }
 
   if (id === 'park') {
@@ -1350,10 +1403,10 @@ function makeAmbience(stage) {
         r.mesh.position.y = r.baseY + Math.sin(time * 0.6 + r.phase) * 0.4;
       }
     };
-    return { group, update };
+    return { group, update, skyMeshes };
   }
 
-  return { group, update };
+  return { group, update, skyMeshes };
 }
 
 function occluderOf(object3d, x, z, hw, hd, h) {
@@ -1445,7 +1498,7 @@ export function buildStage(stage) {
       // The shutter is a wall while it is down, so the camera fades it when it
       // stands between the player and the camera (the player is often on the
       // far side of a closed classroom door).
-      const solid = { x: door.x, z: door.z, hw: door.w / 2, hd: door.d / 2, h: 0, mats: [mesh.material], fade: 1 };
+      const solid = { x: door.x, z: door.z, hw: door.w / 2, hd: door.d / 2, h: 0, mats: [mesh.material], fade: 1, always: true };
       shutters.push({ mesh, door, frame, warningMat, warningBar, stripe, progress: 0, solid });
     }
   }
@@ -1460,8 +1513,8 @@ export function buildStage(stage) {
       z: r.z - r.d / 2 + 1.4,
       background: 'rgba(12,52,80,0.86)',
       color: '#f2fdff',
-      w: 3.8,
-      h: 1.45,
+      w: 3.2,
+      h: 1.2,
     }));
   }
 
@@ -1472,7 +1525,7 @@ export function buildStage(stage) {
   const gravityRings = [];
   const weather = makeWeather(stage);
 
-  const update = (dt, match, gim) => {
+  const update = (dt, match, gim, camera) => {
     pads.update(dt);
     warps.update(dt);
     weather.update(dt);
@@ -1561,6 +1614,26 @@ export function buildStage(stage) {
       for (const d of decals.children) d.visible = d.userData.when ? d.userData.when(gim) : true;
     }
     ambience.update(dt, gim, performance.now());
+    // Overhead camera: the additive sky pieces would sit on the lens.
+    if (camera && camera.position.y > 8.5) {
+      for (const m of ambience.skyMeshes || []) m.material.opacity = 0.012;
+    }
+  };
+
+  /**
+   * Build 39: a sign is a reading aid, never a blindfold. When the camera backs
+   * into one it fades out of the way instead of filling the screen.
+   */
+  const fadeLabels = (cam) => {
+    if (!cam) return;
+    const p = new THREE.Vector3();
+    for (const label of labels) {
+      label.sprite.getWorldPosition(p);
+      const d = Math.hypot(p.x - cam.position.x, p.y - cam.position.y, p.z - cam.position.z);
+      const op = d < 3.5 ? 0.08 : d < 9 ? 0.08 + ((d - 3.5) / 5.5) * 0.92 : 1;
+      label.sprite.material.opacity = op;
+      label.sprite.visible = op > 0.1;
+    }
   };
 
   const refreshLabels = () => {
@@ -1585,6 +1658,7 @@ export function buildStage(stage) {
     ambience,
     occluders,
     labels,
+    fadeLabels,
     refreshLabels,
     ridge,
     stage,

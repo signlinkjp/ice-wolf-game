@@ -5,11 +5,11 @@
  * Input, audio, online sync and the render loop meet here; the rules themselves
  * live in core/rules.js and never touch the DOM.
  */
-import { APP, ACTOR, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, STORAGE, ONLINE } from './config.js';
+import { APP, ACTOR, CAMERA, CONTROLS, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, STORAGE, ONLINE } from './config.js';
 import { STAGE_BY_ID, STAGES, stageById } from './data/stages.js';
 import { createMatch, stepMatch, mulberry32, gimmickPhase, isWolfRole } from './core/rules.js';
 import { brain } from './core/ai.js';
-import { isWalkable } from './core/geometry.js';
+import { floorCenter, isWalkable } from './core/geometry.js';
 import { i18n, t, stampText, STAMP_IDS } from './i18n.js';
 import { audio } from './audio.js';
 import { iap } from './iap.js';
@@ -130,6 +130,7 @@ class App {
       onMenu: () => this.toMenu(),
       onRestart: () => this.startMatch(false),
       onHold: (key, on) => this.setHold(key, on),
+      onJump: () => this.jump(),
       onWolf: () => this.tapWolf(),
       onInfect: () => this.tapInfect(),
       onCamera: () => this.toggleCamera(),
@@ -303,6 +304,13 @@ class App {
     this.match.spectateSeat = null;
     this.view.setStage(this.stage);
     this.view.buildActors(this.match);
+    // Build 39: a match opens with the camera behind the runner and the hall
+    // in front of them, not with the spawn wall at their back.
+    {
+      const p = this.match.actors[0];
+      const c = floorCenter(this.match.stage, p.floor);
+      this.view.resetMatchCamera(p, 0, CAMERA.pitch, CAMERA.distance, Math.atan2(p.x - c.x, p.z - c.z));
+    }
     this.view.mode = 'match';
     this.spectateIndex = 0;
     this.phase = 'brief';
@@ -370,70 +378,184 @@ class App {
   bindInput() {
     const layer = document.getElementById('touchLayer');
     const stick = document.getElementById('stick');
-    const start = (e, floating) => {
+    const stickPtr = { id: null, ox: 0, oy: 0, floating: false };
+    const lookPtr = { id: null, x: 0, y: 0, moved: 0 };
+
+    /** Feed the stick from a pointer position, with a dead zone and a ramp. */
+    const applyStick = (cx, cy) => {
+      const r = CONTROLS.stickRadius * (this.settings.textSize === 'xlarge' ? 1.2 : this.settings.textSize === 'large' ? 1.1 : 1);
+      let nx = (cx - stickPtr.ox) / r;
+      let ny = (cy - stickPtr.oy) / r;
+      let len = Math.hypot(nx, ny);
+      if (len > 1) {
+        nx /= len;
+        ny /= len;
+        len = 1;
+      }
+      this.ui.setStick(nx, ny, true);
+      if (len < CONTROLS.deadZone) {
+        this.move.x = 0;
+        this.move.y = 0;
+        return;
+      }
+      // Ramp out of the dead zone, so the first pixel of a real push is smooth.
+      const mag = (len - CONTROLS.deadZone) / (1 - CONTROLS.deadZone);
+      const ux = nx / len;
+      const uy = ny / len;
+      this.move.x = ux * Math.min(1, mag);
+      this.move.y = uy * Math.min(1, mag);
+    };
+
+    const stickStart = (e, floating) => {
       if (this.phase !== 'play') return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      this.pointer = { id: e.pointerId, ox: e.clientX, oy: e.clientY, floating };
-      if (floating) this.ui.moveStickTo(e.clientX, e.clientY);
+      stickPtr.id = e.pointerId;
+      stickPtr.floating = floating;
+      if (floating) {
+        this.ui.moveStickTo(e.clientX, e.clientY);
+        stickPtr.ox = e.clientX;
+        stickPtr.oy = e.clientY;
+      } else {
+        const rect = stick.getBoundingClientRect();
+        stickPtr.ox = rect.left + rect.width / 2;
+        stickPtr.oy = rect.top + rect.height / 2;
+      }
       this.ui.setStick(0, 0, true);
-      layer.setPointerCapture?.(e.pointerId);
+      this.move.x = 0;
+      this.move.y = 0;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
     };
-    const move = (e) => {
-      if (!this.pointer || e.pointerId !== this.pointer.id) return;
-      const dx = e.clientX - this.pointer.ox;
-      const dy = e.clientY - this.pointer.oy;
-      const r = 54;
-      const len = Math.hypot(dx, dy);
-      const nx = len > r ? (dx / len) : dx / r;
-      const ny = len > r ? (dy / len) : dy / r;
-      this.move.x = nx;
-      this.move.y = ny;
-      this.ui.setStick(nx, ny, true);
+
+    const stickMove = (e) => {
+      if (stickPtr.id !== e.pointerId) return;
+      applyStick(e.clientX, e.clientY);
     };
-    const end = (e) => {
-      if (!this.pointer || (e && e.pointerId !== this.pointer.id)) return;
-      this.pointer = null;
+
+    const stickEnd = (e) => {
+      if (stickPtr.id === null || (e && e.pointerId !== stickPtr.id)) return;
+      stickPtr.id = null;
       this.move.x = 0;
       this.move.y = 0;
       this.ui.setStick(0, 0, false);
-      if (this.settings.controls === 'touch') this.ui.resetStickPosition();
+      if (stickPtr.floating) this.ui.resetStickPosition();
+    };
+
+    // The left half starts the walk, the right half turns the head (Build 39).
+    const lookStart = (e) => {
+      if (this.phase !== 'play') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (lookPtr.id !== null) return;
+      lookPtr.id = e.pointerId;
+      lookPtr.x = e.clientX;
+      lookPtr.y = e.clientY;
+      lookPtr.moved = 0;
+      layer.setPointerCapture?.(e.pointerId);
+    };
+    const lookMove = (e) => {
+      if (lookPtr.id !== e.pointerId) return;
+      const dx = e.clientX - lookPtr.x;
+      const dy = e.clientY - lookPtr.y;
+      lookPtr.x = e.clientX;
+      lookPtr.y = e.clientY;
+      lookPtr.moved += Math.abs(dx) + Math.abs(dy);
+      if (lookPtr.moved < CONTROLS.lookSlop) return;
+      this.view.orbit(dx, dy);
+    };
+    const lookEnd = (e) => {
+      if (lookPtr.id === null || (e && e.pointerId !== lookPtr.id)) return;
+      lookPtr.id = null;
+    };
+
+    const onLayerDown = (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const w = window.innerWidth;
+      // A thumb on the left walks; the right half is the camera. With the fixed
+      // stick the left half is only there for the stick itself, so an empty tap
+      // on that side does nothing at all.
+      if (e.clientX < w * 0.45) {
+        if (this.settings.controls === 'touch') stickStart(e, true);
+        return;
+      }
+      lookStart(e);
     };
 
     // Always wired: the layer only receives events in touch mode (CSS
     // pointer-events), so switching the setting mid-session just works.
-    layer.addEventListener('pointerdown', (e) => start(e, true));
-    layer.addEventListener('pointermove', move);
-    layer.addEventListener('pointerup', end);
-    layer.addEventListener('pointercancel', end);
+    layer.addEventListener('pointerdown', onLayerDown);
+    layer.addEventListener('pointermove', (e) => {
+      stickMove(e);
+      lookMove(e);
+    });
+    layer.addEventListener('pointerup', (e) => { stickEnd(e); lookEnd(e); });
+    layer.addEventListener('pointercancel', (e) => { stickEnd(e); lookEnd(e); });
     stick.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      start(e, false);
+      stickStart(e, false);
       stick.setPointerCapture?.(e.pointerId);
     });
-    stick.addEventListener('pointermove', move);
-    stick.addEventListener('pointerup', end);
-    stick.addEventListener('pointercancel', end);
-    window.addEventListener('blur', () => end());
+    stick.addEventListener('pointermove', stickMove);
+    stick.addEventListener('pointerup', stickEnd);
+    stick.addEventListener('pointercancel', stickEnd);
+    window.addEventListener('blur', () => { stickEnd(); lookEnd(); });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) end();
+      if (document.hidden) { stickEnd(); lookEnd(); }
     });
+
+    const keys = new Set();
+    const keyMap = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
     window.addEventListener('keydown', (e) => {
-      const map = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
-      const k = map[e.key];
-      if (!k) return;
-      this.move.x = k[0];
-      this.move.y = k[1];
-      this.ui.setStick(k[0], k[1], true);
+      const k = keyMap[e.key];
+      if (k) {
+        keys.add(e.key);
+        let mx = 0;
+        let my = 0;
+        for (const key of keys) {
+          mx += keyMap[key][0];
+          my += keyMap[key][1];
+        }
+        const len = Math.hypot(mx, my) || 1;
+        this.move.x = mx / len;
+        this.move.y = my / len;
+        this.ui.setStick(this.move.x, this.move.y, true);
+      }
+      if (e.key === 'q') this.view.orbit(22, 0);
+      if (e.key === 'e') this.view.orbit(-22, 0);
+      if (e.key === ' ') this.jump();
     });
     window.addEventListener('keyup', (e) => {
-      const keys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'];
-      if (keys.includes(e.key)) {
+      if (!keyMap[e.key]) return;
+      keys.delete(e.key);
+      if (!keys.size) {
         this.move.x = 0;
         this.move.y = 0;
         this.ui.setStick(0, 0, false);
       }
     });
+  }
+
+  /**
+   * Build 39: the stick is screen-relative, so the walk has to be turned by the
+   * camera. Screen up always walks into the picture, whatever way the view faces.
+   */
+  worldMove() {
+    const yaw = this.view.camYaw;
+    const s = Math.sin(yaw);
+    const c = Math.cos(yaw);
+    const mx = this.move.x;
+    const my = this.move.y;
+    return { mx: s * my + c * mx, mz: c * my - s * mx };
+  }
+
+  /** A cosmetic hop. It changes no rule and no collision, only the body. */
+  jump() {
+    if (this.phase !== 'play' || !this.match) return;
+    const p = this.match.actors[0];
+    if (p.state !== 'active' || p.out) return;
+    const view = this.view.actors.get(0);
+    if (!view) return;
+    view.jump();
+    audio.play('ui');
   }
 
   bindLifecycle() {
@@ -515,12 +637,11 @@ class App {
     if (!this.match) return;
     const p = this.match.actors[0];
     if (p.state !== 'frozen') return;
-    const mx = this.move.x;
-    const my = this.move.y;
-    if (!mx && !my) return;
+    const w = this.worldMove();
+    if (!w.mx && !w.mz) return;
     const speed = FROZEN_CAM.speed * (this.settings.camera === 'top' ? 1.2 : 1);
-    // Screen up is -z from the overhead camera.
-    this.view.panFrozen(mx * speed * dt, my * speed * dt);
+    // Screen up is away from the camera, whichever way the view faces.
+    this.view.panFrozen(w.mx * speed * dt, w.mz * speed * dt);
     if (this.match.spectateSeat !== null) this.match.spectateSeat = null;
   }
 
@@ -551,7 +672,8 @@ class App {
   playerInput() {
     if (!this.match) return {};
     const p = this.match.actors[0];
-    const input = { mx: this.move.x, mz: this.move.y };
+    const w = this.worldMove();
+    const input = { mx: w.mx, mz: w.mz };
     if (this.wolfTap) {
       input.wolf = true;
       this.wolfTap = false;
@@ -718,12 +840,11 @@ class App {
       ratio = p.switchHold.t / (sw && sw.trap ? 1.6 : 1.6);
     }
     this.ui.setActionProgress(ratio);
-    this.ui.setAction('action.rescue');
     // Build 37: no automatic switch to another character. The camera stays on
     // the frozen player and pans with the stick, so only a manual ‹ › target
     // (or CAM to come home) sets a spectator seat.
     if (p.state !== 'frozen') m.spectateSeat = null;
-    this.ui.updateHud(m);
+    this.ui.updateHud(m, { camYaw: this.view.camYaw });
   }
 
   /**

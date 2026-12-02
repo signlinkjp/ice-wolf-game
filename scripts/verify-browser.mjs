@@ -327,7 +327,7 @@ const calmMatch = (id) => page.evaluate((stageId) => {
 }, id);
 await calmMatch('classic');
 await wait(300);
-const stairHop = await page.evaluate(async () => {
+const stairStart = await page.evaluate(() => {
   const app = window.iceWolf;
   const m = app.match;
   const p = m.actors[0];
@@ -338,26 +338,32 @@ const stairHop = await page.evaluate(async () => {
   p.floor = 1;
   p.x = stair.x;
   p.z = stair.z;
-  await new Promise((r) => setTimeout(r, 500));
+  window.__stairTarget = stair.toFloor;
+  return { expect: stair.toFloor };
+});
+await page.waitForFunction(() => window.iceWolf.match.actors[0].floor === window.__stairTarget, null, { timeout: 30000 }).catch(() => {});
+const stairState = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const p = app.match.actors[0];
+  const stair = app.match.stage.stairs.find((s) => s.floor === 1);
   return {
     floor: p.floor,
-    expect: stair.toFloor,
     x: p.x,
     z: p.z,
     exitX: stair.exitX,
     exitZ: stair.exitZ,
     state: p.state,
-    lock: Math.round(p.stairLock * 100) / 100,
-    matchPhase: m.phase,
+    matchPhase: app.match.phase,
     appPhase: app.phase,
   };
 });
+const stairHop = { expect: stairStart.expect, ...stairState };
 check('a stair zone carries the player to the other hall', stairHop.floor === stairHop.expect && Math.hypot(stairHop.x - stairHop.exitX, stairHop.z - stairHop.exitZ) < 0.3, JSON.stringify(stairHop));
 await shot('stair-zone');
 
 await calmMatch('classic');
 await wait(250);
-const warpHop = await page.evaluate(async () => {
+const warpInfo = await page.evaluate(() => {
   const app = window.iceWolf;
   const m = app.match;
   const p = m.actors[0];
@@ -368,13 +374,26 @@ const warpHop = await page.evaluate(async () => {
   p.warpCooldown = 0;
   p.x = warp.x;
   p.z = warp.z;
-  await new Promise((r) => setTimeout(r, 350));
-  return { floor: p.floor, expect: warp.floor, x: p.x, z: p.z, toX: warp.toX, toZ: warp.toZ };
+  window.__warpTo = { x: warp.toX, z: warp.toZ, floor: warp.floor };
+  return { expect: warp.floor, toX: warp.toX, toZ: warp.toZ };
 });
+await page.waitForFunction(
+  (to) => {
+    const p = window.iceWolf.match.actors[0];
+    return Math.hypot(p.x - to.x, p.z - to.z) < 0.5;
+  },
+  { x: warpInfo.toX, z: warpInfo.toZ },
+  { timeout: 30000 },
+).catch(() => {});
+const warpState = await page.evaluate(() => {
+  const p = window.iceWolf.match.actors[0];
+  return { floor: p.floor, x: p.x, z: p.z };
+});
+const warpHop = { ...warpInfo, ...warpState };
 check('a warp crosses its own floor only', warpHop.floor === warpHop.expect && Math.hypot(warpHop.x - warpHop.toX, warpHop.z - warpHop.toZ) < 0.3, JSON.stringify(warpHop));
 
 console.log('\n== 5. master wolf: always a wolf, freezes on touch ==');
-const master = await page.evaluate(async () => {
+const masterSetup = await page.evaluate(async () => {
   const app = window.iceWolf;
   app.chooseStage('classic');
   app.startMatch({});
@@ -397,20 +416,26 @@ const master = await page.evaluate(async () => {
   human.z = 0;
   human.floor = 1;
   app.updateHud();
-  const before = { wolfTimer: p.wolfTimer, state: human.state };
-  await new Promise((r) => setTimeout(r, 400));
+  window.__wolfSeat = human.seat;
   return {
-    before,
-    after: human.state,
+    before: { wolfTimer: p.wolfTimer, state: human.state },
     wolfTimer: p.wolfTimer,
     form: p.form,
     wolfBtnHidden: document.getElementById('wolfBtn').classList.contains('hidden'),
     infectHidden: document.getElementById('infectBtn').classList.contains('hidden'),
     hint: document.getElementById('hintBar').textContent,
     roleLabel: document.getElementById('roleText').textContent,
-    wolfBodyVisible: app.view.actors.get(0).wolf.visible,
   };
 });
+// Slow software frames: wait for the touch to register, then for the view.
+await page.waitForFunction(() => window.iceWolf.match.actors[window.__wolfSeat].state === 'frozen', null, { timeout: 30000 }).catch(() => {});
+await page.waitForFunction(() => window.iceWolf.view.actors.get(0).wolf.visible, null, { timeout: 20000 }).catch(() => {});
+const masterState = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const human = app.match.actors[window.__wolfSeat];
+  return { after: human.state, wolfBodyVisible: app.view.actors.get(0).wolf.visible };
+});
+const master = { ...masterSetup, ...masterState };
 check('master wolf freezes a human just by touching it', master.before.state === 'active' && master.after === 'frozen', JSON.stringify(master));
 check('master wolf needs no Wolf Mode button', master.wolfTimer === 0 && master.wolfBtnHidden && master.form === 'wolf', JSON.stringify(master));
 check('master wolf wears the wolf body all match', master.wolfBodyVisible === true);
@@ -478,14 +503,21 @@ const after = await page.evaluate(() => { const p = window.iceWolf.match.actors[
 check('fixed stick moves the player', Math.hypot(after.x - before.x, after.z - before.z) > 0.9, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
 
 const posA = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
-const actionBox = await page.locator('#actionBtn').boundingBox();
-await page.mouse.move(actionBox.x + actionBox.width / 2, actionBox.y + actionBox.height / 2);
+// Build 39: with nothing in reach the contextual action is not on screen at
+// all; the permanent button is the jump.
+check('no contextual action is shown when nothing is in reach', await page.locator('#actionPrompt').isHidden());
+const jumpBox = await page.locator('#jumpBtn').boundingBox();
+await page.mouse.move(jumpBox.x + jumpBox.width / 2, jumpBox.y + jumpBox.height / 2);
 await page.mouse.down();
 await wait(120);
 await page.mouse.up();
 await wait(250);
 const posB = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
 check('buttons never swallow movement', Math.hypot(posB.x - posA.x, posB.z - posA.z) < 0.6, `${JSON.stringify(posA)} -> ${JSON.stringify(posB)}`);
+check('the jump button starts a cosmetic hop', await page.evaluate(() => {
+  const v = window.iceWolf.view.actors.get(0);
+  return v.hopT >= 0 || v.body.position.y > 0.02;
+}));
 
 // Rescue.
 await calmScene();
@@ -505,6 +537,9 @@ await page.evaluate(() => {
   cpu.floor = p.floor;
   app.__rescueSeat = cpu.seat;
 });
+await page.waitForFunction(() => !document.getElementById('actionPrompt').classList.contains('hidden'), null, { timeout: 8000 }).catch(() => {});
+const promptNear = await page.evaluate(() => document.getElementById('actionLabel').textContent);
+check('the rescue prompt appears only next to a frozen teammate', promptNear.length > 0, promptNear);
 const ab = await page.locator('#actionBtn').boundingBox();
 await page.mouse.move(ab.x + ab.width / 2, ab.y + ab.height / 2);
 await page.mouse.down();
@@ -514,7 +549,7 @@ const rescueSeat = await page.evaluate(() => window.iceWolf.__rescueSeat);
 await page.waitForFunction(
   (seat) => window.iceWolf.match.actors.find((a) => a.seat === seat).state === 'active',
   rescueSeat,
-  { timeout: 20000 },
+  { timeout: 45000 },
 ).catch(() => {});
 const rescueState = await page.evaluate((seat) => window.iceWolf.match.actors.find((a) => a.seat === seat).state, rescueSeat);
 await page.mouse.up();
@@ -532,10 +567,12 @@ await page.evaluate(() => {
   for (const a of m.actors) if (a.seat !== 0) a.isCPU = false;
   app.__switchId = sw.id;
 });
-await page.mouse.move(ab.x + ab.width / 2, ab.y + ab.height / 2);
+await page.waitForFunction(() => !document.getElementById('actionPrompt').classList.contains('hidden'), null, { timeout: 8000 }).catch(() => {});
+const swBox = await page.locator('#actionBtn').boundingBox();
+await page.mouse.move(swBox.x + swBox.width / 2, swBox.y + swBox.height / 2);
 await page.mouse.down();
 const switchId = await page.evaluate(() => window.iceWolf.__switchId);
-await page.waitForFunction((id) => window.iceWolf.match.switches[id].active, switchId, { timeout: 20000 }).catch(() => {});
+await page.waitForFunction((id) => window.iceWolf.match.switches[id].active, switchId, { timeout: 45000 }).catch(() => {});
 const switchOn = await page.evaluate((id) => window.iceWolf.match.switches[id].active, switchId);
 await page.mouse.up();
 check('holding the action button 1.9 s turns a switch on', switchOn);
@@ -558,15 +595,67 @@ await page.evaluate(() => {
 });
 await wait(250);
 const t0 = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
-await page.mouse.move(420, 380);
+await page.mouse.move(300, 380);
 await page.mouse.down();
-await page.mouse.move(420, 300, { steps: 6 });
+await page.mouse.move(300, 300, { steps: 6 });
 await wait(1100);
 await page.mouse.up();
 await wait(200);
 const t1 = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
-check('drag anywhere moves the player', Math.hypot(t1.x - t0.x, t1.z - t0.z) > 0.6, `${JSON.stringify(t0)} -> ${JSON.stringify(t1)}`);
+check('drag on the left half moves the player (touch mode)', Math.hypot(t1.x - t0.x, t1.z - t0.z) > 0.6, `${JSON.stringify(t0)} -> ${JSON.stringify(t1)}`);
 await page.evaluate(() => window.iceWolf.changeSettings({ controls: 'stick' }));
+
+// Build 39: the right half is the camera, and a drag there turns the view.
+await calmScene();
+await wait(300);
+const orbitBefore = await page.evaluate(() => ({ yaw: window.iceWolf.view.camYaw, pitch: window.iceWolf.view.camPitch }));
+await page.mouse.move(700, 300);
+await page.mouse.down();
+await page.mouse.move(800, 340, { steps: 8 });
+await page.mouse.up();
+await wait(200);
+const orbitAfter = await page.evaluate(() => ({ yaw: window.iceWolf.view.camYaw, pitch: window.iceWolf.view.camPitch, pos: window.iceWolf.view.camera.position.toArray() }));
+check('a right-screen drag orbits the camera', Math.abs(orbitAfter.yaw - orbitBefore.yaw) > 0.3 && orbitAfter.pitch > orbitBefore.pitch, JSON.stringify({ before: orbitBefore, after: orbitAfter }));
+
+// The walk follows the camera: face the camera east, push "up", and the body
+// must cross to the east rather than straight north.
+const rel = await page.evaluate(async () => {
+  const app = window.iceWolf;
+  const m = app.match;
+  const p = m.actors[0];
+  p.x = -40; p.z = 0; p.floor = 1; p.state = 'active';
+  app.view.camYaw = -Math.PI / 2; // camera west of the player, looking east
+  const before = { x: p.x, z: p.z };
+  app.move.x = 0;
+  app.move.y = -1;
+  await new Promise((r) => setTimeout(r, 700));
+  app.move.x = 0;
+  app.move.y = 0;
+  return { before, after: { x: p.x, z: p.z } };
+});
+check('movement is camera-relative (up walks into the picture)', rel.after.x - rel.before.x > 0.35 && Math.abs(rel.after.z - rel.before.z) < 0.2 * Math.max(0.2, rel.after.x - rel.before.x), JSON.stringify(rel));
+
+// A thumb that barely moves inside the dead zone never walks.
+await calmScene();
+await wait(300);
+await page.evaluate(() => {
+  const app = window.iceWolf;
+  const p = app.match.actors[0];
+  // A calm rink: the classic gust would drift the body and look like input.
+  app.match.stage = { ...app.match.stage, gimmick: null };
+  p.x = -40; p.z = 0;
+  app.view.camYaw = Math.PI;
+});
+const stickBox2 = await page.locator('#stick').boundingBox();
+const deadBefore = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
+await page.mouse.move(stickBox2.x + stickBox2.width / 2, stickBox2.y + stickBox2.height / 2);
+await page.mouse.down();
+await page.mouse.move(stickBox2.x + stickBox2.width / 2 + 5, stickBox2.y + stickBox2.height / 2 + 3, { steps: 3 });
+await wait(500);
+await page.mouse.up();
+await wait(150);
+const deadAfter = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
+check('a thumb inside the dead zone does not walk', Math.hypot(deadAfter.x - deadBefore.x, deadAfter.z - deadBefore.z) < 0.05, JSON.stringify({ deadBefore, deadAfter }));
 
 console.log('\n== 7. camera: tall walls fade instead of hiding the player ==');
 const occlusion = await page.evaluate(async () => {
@@ -579,21 +668,28 @@ const occlusion = await page.evaluate(async () => {
   const m = app.match;
   const p = m.actors[0];
   for (const a of m.actors) if (a.seat !== 0) { a.isCPU = false; a.x = 40; a.z = 15; a.floor = 2; }
-  // Stand right against the south outer wall, camera behind (outside) it.
+  // Stand right against the south outer wall with the camera pointing at it:
+  // the boom must pull in instead of slicing through the wall.
   p.floor = 1;
-  p.x = -30; p.z = 19.1;
-  app.view.cameraPos.set(-30, 11.8, 28.3);
-  app.view.camera.position.copy(app.view.cameraPos);
-  for (let i = 0; i < 40; i += 1) app.view.updateCamera(m, 0.05, 'normal');
-  const faded = app.view.stageView.occluders.filter((o) => o.solid.fade < 0.9).length;
-  const lift = app.view.camLift;
-  return { faded, occluders: app.view.stageView.occluders.length, lift };
+  p.state = 'active';
+  p.x = -30; p.z = 19.0;
+  p.yaw = 0;
+  app.view.resetMatchCamera(p, 0, 0.24, 6.4);
+  app.view.camYaw = 0; // camera due south, on the wall's line
+  app.view.camDist = 6.4;
+  app.view.camDistWanted = 6.4;
+  for (let i = 0; i < 12; i += 1) app.view.updateCamera(m, 0.05, 'normal');
+  return {
+    camZ: Math.round(app.view.camera.position.z * 100) / 100,
+    dist: Math.round(app.view.camDist * 100) / 100,
+    occluders: app.view.stageView.occluders.length,
+  };
 });
-check('a wall between camera and player turns translucent', occlusion.faded > 0, JSON.stringify(occlusion));
+check('a wall behind the player shortens the camera boom', occlusion.dist < 5.0 && occlusion.camZ < 20.0, JSON.stringify(occlusion));
 check('tall walls are registered as camera occluders', occlusion.occluders >= 5, String(occlusion.occluders));
 
 console.log('\n== 8. school: the classroom door really closes ==');
-const school = await page.evaluate(async () => {
+await page.evaluate(() => {
   const app = window.iceWolf;
   app.chooseStage('school');
   app.startMatch({});
@@ -601,24 +697,39 @@ const school = await page.evaluate(async () => {
   app.ui.hideBrief();
   app.ui.showCountdown(0);
   const m = app.match;
-  const door = m.stage.gimmick.doors[0];
-  const shutter = app.view.stageView.shutters[0];
   for (const a of m.actors) if (a.seat !== 0) { a.isCPU = false; a.x = 40; a.z = 15; a.floor = 2; }
-  const p = m.actors[0];
   // Jump to the middle of the shutter window, then let the door fall.
   const cycle = m.stage.gimmick.cycle;
   m.elapsed = cycle.period + cycle.chime + 0.3;
-  await new Promise((r) => setTimeout(r, 2200));
-  const duringShut = { visible: shutter.mesh.visible, y: Math.round(shutter.mesh.position.y * 10) / 10 };
+});
+// Software WebGL runs a few frames a second: wait for the door rather than
+// trusting a wall-clock sleep.
+const doorDown = await page.waitForFunction(
+  () => window.iceWolf.view.stageView.shutters[0].mesh.position.y < 2.2,
+  null,
+  { timeout: 30000 },
+).then(() => true).catch(() => false);
+const shutterState = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const m = app.match;
+  const door = m.stage.gimmick.doors[0];
+  const shutter = app.view.stageView.shutters[0];
+  const p = m.actors[0];
   // Stand in the doorway: the shutter must push the body out.
   p.floor = door.floor;
   p.x = door.x;
   p.z = door.z;
-  await new Promise((r) => setTimeout(r, 400));
-  const pushed = Math.abs(p.z - door.z) > door.d / 2;
-  return { duringShut, pushed, pz: Math.round(p.z * 10) / 10, doorZ: door.z };
+  return { visible: shutter.mesh.visible, y: Math.round(shutter.mesh.position.y * 10) / 10, doorZ: door.z };
 });
-check('the shutter is physically down during the lockdown', school.duringShut.visible && school.duringShut.y < 1.9, JSON.stringify(school));
+await page.waitForFunction((dz) => Math.abs(window.iceWolf.match.actors[0].z - dz) > 0.6, shutterState.doorZ, { timeout: 20000 }).catch(() => {});
+const pushedState = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const p = app.match.actors[0];
+  const door = app.match.stage.gimmick.doors[0];
+  return { pushed: Math.abs(p.z - door.z) > door.d / 2, pz: Math.round(p.z * 10) / 10 };
+});
+const school = { duringShut: { ...shutterState, doorDown }, ...pushedState };
+check('the shutter is physically down during the lockdown', school.duringShut.visible && school.duringShut.doorDown && school.duringShut.y < 2.6, JSON.stringify(school));
 check('standing in a closed doorway pushes the body out', school.pushed, JSON.stringify(school));
 await page.evaluate(() => {
   const app = window.iceWolf;
@@ -646,13 +757,19 @@ const tallFade = await page.evaluate(() => {
   p.floor = 2;
   p.x = ferris.x;
   p.z = -19;
-  app.view.cameraPos.set(p.x, 11.8, p.z + 9.2);
-  app.view.camera.position.copy(app.view.cameraPos);
+  app.view.resetMatchCamera(p, 0, 0.24, 6.4);
+  app.view.camYaw = 0; // camera due south, with the wheel between it and the body
+  app.view.camDist = 6.4;
   for (let i = 0; i < 40; i += 1) app.view.updateCamera(m, 0.05, 'normal');
   const faded = app.view.stageView.occluders.filter((o) => o.solid.fade < 0.9).length;
-  return { faded, lift: Math.round(app.view.camLift * 10) / 10, ferris: { x: ferris.x, z: ferris.z } };
+  return {
+    faded,
+    dist: Math.round(app.view.camDist * 10) / 10,
+    lift: Math.round(app.view.camLift * 10) / 10,
+    ferris: { x: ferris.x, z: ferris.z },
+  };
 });
-check('a tall prop between camera and player turns translucent', tallFade.faded > 0, JSON.stringify(tallFade));
+check('a tall prop never fills the frame (fade or camera pull-in)', tallFade.faded > 0 || tallFade.dist < 5.5, JSON.stringify(tallFade));
 check('the camera also lifts near tall props', tallFade.lift > 0.3, JSON.stringify(tallFade));
 
 console.log('\n== 9. frozen camera ==');
@@ -782,6 +899,26 @@ for (const [lang, size, tag] of [['en', 'xlarge', 'en-xlarge'], ['hi', 'large', 
     app.phase = 'play';
     app.ui.hideBrief();
     app.ui.showCountdown(0);
+    // A calm rink: with the match left to the CPU the wolves freeze everyone
+    // and the result overlay covers the HUD we are here to measure.
+    const m = app.match;
+    m.duration = 9999;
+    m.elapsed = 0;
+    m.phase = 'play';
+    m.win = null;
+    for (const a of m.actors) {
+      a.isCPU = false;
+      a.role = 'human';
+      a.form = 'human';
+      a.state = 'active';
+      a.floor = 1;
+      a.x = 40; a.z = 10;
+    }
+    const p = m.actors[0];
+    p.x = m.stage.playerSpawn.x;
+    p.z = m.stage.playerSpawn.z;
+    app.ui.hideResult();
+    app.ui.hideWinner();
   }, { l: lang, s: size });
   await wait(700);
   const over = await overflow('.hud-card, .hud-btn, #hintBar, #actionLabel, .action:not(.big-action)');
@@ -804,7 +941,51 @@ check('iPhone SE landscape: home fits', smallOver.length === 0, JSON.stringify(s
 await shot('home-iphone-se-ja-xlarge');
 await page.setViewportSize({ width: 900, height: 600 });
 
-console.log('\n== 13. no runtime errors ==');
+console.log('\n== 13. the look pass: block cast, radar, edge HUD ==');
+await page.evaluate(() => {
+  const app = window.iceWolf;
+  app.changeLanguage('ja');
+  app.changeSettings({ textSize: 'standard', stage: 'classic' });
+  app.startMatch({});
+  app.phase = 'play';
+  app.ui.hideBrief();
+  app.ui.showCountdown(0);
+  const m = app.match;
+  const p = m.actors[0];
+  p.x = -38; p.z = 2; p.floor = 1;
+  app.view.resetMatchCamera(p, 0, 0.24, 6.4);
+});
+await wait(900);
+const look = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const actor = app.view.actors.get(0);
+  const head = actor.head.children[0];
+  const radar = document.getElementById('radar');
+  const ctx = radar.getContext('2d');
+  const data = ctx.getImageData(0, 0, radar.width, radar.height).data;
+  let painted = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted += 1;
+  const tag = actor.label.material.map;
+  const role = document.getElementById('roleCard').getBoundingClientRect();
+  const timer = document.getElementById('timerCard').getBoundingClientRect();
+  return {
+    stageId: app.stage.id,
+    headType: head.geometry.type,
+    headH: Math.round(head.geometry.parameters.height * 100) / 100,
+    tagW: tag.image.width,
+    radarPainted: painted,
+    roleLeft: Math.round(role.left),
+    timerCenter: Math.round(timer.left + timer.width / 2),
+    width: window.innerWidth,
+  };
+});
+check('the cast is built from blocky boxes', look.headType === 'BoxGeometry' && look.headH > 0.5, JSON.stringify(look));
+check('the name plate is drawn at the high-resolution tag size', look.tagW >= 512, String(look.tagW));
+check('the radar is drawn while playing', look.radarPainted > 400, String(look.radarPainted));
+check('the HUD is pushed to the edges (role left, clock centred)', look.roleLeft < 30 && Math.abs(look.timerCenter - look.width / 2) < 40, JSON.stringify(look));
+await shot('look-pass-hud');
+
+console.log('\n== 14. no runtime errors ==');
 check('no page errors or console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 const failed = results.filter((r) => !r.ok);

@@ -7,8 +7,19 @@
  */
 import * as THREE from '../../vendor/three.module.js';
 import { ARENA, CAMERA, FROZEN_CAM } from '../config.js';
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Shortest signed angle from a to b, in radians. */
+function angleDelta(a, b) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 import { floorCenter, floorBounds, isWalkable, segmentRectRange } from '../core/geometry.js';
 import { buildStage, decorateZones } from './stage3d.js';
+import { clearTextureCache } from './materials.js';
 import { ActorView } from './actors3d.js';
 import { Effects } from './effects.js';
 import { audio } from '../audio.js';
@@ -35,9 +46,23 @@ function skyTexture(top, bottom) {
   return tex;
 }
 
+/**
+ * Free a built scene. Geometries and materials go; the texture cache in
+ * materials.js stays, because the next stage reuses those canvases and images.
+ * Without this, every stage switch leaked a few hundred materials into the GPU
+ * process, which is what eventually broke a shader program in the browser test.
+ */
 function disposeGeometries(root) {
   root.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
+    if (!o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      // Sign lettering and name plates are drawn for this object alone; shared
+      // stage textures stay in the materials cache.
+      if (m.userData && m.userData.ownsMap && m.map) m.map.dispose();
+      m.dispose();
+    }
   });
 }
 
@@ -80,29 +105,48 @@ export class View {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 320);
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 320);
     this.camera.position.set(-28, 18, 34);
     this.camera.lookAt(-28, 0, 0);
+    // Build 39: the orbit the player owns. camYaw is the direction from the
+    // player *to* the camera, so "behind the runner" is yaw + PI.
+    this.camYaw = 0;
+    this.camPitch = CAMERA.pitch;
+    this.camDist = CAMERA.distance;
+    this.camDistWanted = CAMERA.distance;
+    this.manualAt = -1e9;
+    // 0 = the tuned distance; a value pins the boom (staged shots, tests).
+    this.distanceOverride = 0;
 
-    this.hemi = new THREE.HemisphereLight('#eaf6ff', '#8fb0c6', 1.8);
+    this.hemi = new THREE.HemisphereLight('#eaf6ff', '#8fb0c6', 1.05);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#ffffff', 2.2);
-    this.sun.position.set(-14, 26, 14);
+    this.sun.position.set(16, 30, -18);
     this.sun.castShadow = true;
+    // The shadow camera follows the hall being played, so a modest map stays
+    // crisp: 1k over 60 m beats 2k over 92 m and costs a quarter of the fill.
     this.sun.shadow.mapSize.set(1024, 1024);
-    this.sun.shadow.camera.left = -46;
-    this.sun.shadow.camera.right = 46;
-    this.sun.shadow.camera.top = 46;
-    this.sun.shadow.camera.bottom = -46;
+    this.sun.shadow.camera.left = -30;
+    this.sun.shadow.camera.right = 30;
+    this.sun.shadow.camera.top = 30;
+    this.sun.shadow.camera.bottom = -30;
     this.sun.shadow.camera.near = 1;
     this.sun.shadow.camera.far = 120;
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.04;
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.scene.add(this.sun);
-    this.rim = new THREE.DirectionalLight('#bfe8ff', 1.4);
+    this.sun.target = new THREE.Object3D();
+    this.scene.add(this.sun, this.sun.target);
+    this.rim = new THREE.DirectionalLight('#bfe8ff', 1.15);
     this.rim.position.set(20, 12, -22);
     this.scene.add(this.rim);
+    // A soft fill from the player's side of the hall: it keeps the faces the
+    // sun does not reach readable, which is most of what makes a blocky world
+    // look cheap or solid.
+    this.fill = new THREE.DirectionalLight('#ffffff', 0.32);
+    this.fill.position.set(8, 10, 22);
+    this.fill.target = new THREE.Object3D();
+    this.scene.add(this.fill, this.fill.target);
 
     this.effects = new Effects(this.scene);
     this.stageView = null;
@@ -110,7 +154,7 @@ export class View {
     this.mode = 'menu';
     this.cameraPos = new THREE.Vector3(-28, 18, 34);
     this.cameraLook = new THREE.Vector3(-28, 0, 0);
-    this.orbit = 0;
+    this.menuOrbit = 0;
     this.menuFocus = { x: -28, z: 0 };
     this.opening = null;
     this.shake = 0;
@@ -128,7 +172,8 @@ export class View {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.fov = w / h < 1 ? 58 : 52;
+    // A wide lens is what makes the hall read as a place instead of a corridor.
+    this.camera.fov = w / h < 1 ? 70 : 64;
     this.camera.updateProjectionMatrix();
   }
 
@@ -148,7 +193,9 @@ export class View {
   setStage(stage, { keepActors = false } = {}) {
     if (this.stageView && this.stageView.stage.id === stage.id && keepActors) return this.stageView;
     const previousActors = keepActors ? this.actors : null;
+    const stageChanged = !this.stageView || this.stageView.stage.id !== stage.id;
     this.clearStage();
+    if (stageChanged) clearTextureCache();
     const view = buildStage(stage);
     this.scene.add(view.group);
     decorateZones(view, stage);
@@ -164,14 +211,17 @@ export class View {
     this.scene.fog = new THREE.Fog(p.fog, p.fogNear, p.fogFar);
     this.hemi.color.set(p.hemiSky);
     this.hemi.groundColor.set(p.hemiGround);
-    this.hemi.intensity = 1.8;
+    this.hemi.intensity = 1.05;
     this.sun.color.set(p.sun);
     this.sun.intensity = 2.2;
     this.rim.color.set(p.accent);
-    this.rim.intensity = 1.2;
+    this.rim.intensity = 1.15;
+    this.fill.color.set(p.sun);
+    this.fill.intensity = 0.32;
     this.renderer.toneMappingExposure = p.exposure || 1.05;
     const c = floorCenter(stage, 1);
     this.menuFocus = { x: c.x, z: c.z };
+    this.aimSun(c.x, c.z);
     if (previousActors) {
       this.actors = previousActors;
       for (const [, v] of this.actors) this.scene.add(v.group);
@@ -209,7 +259,7 @@ export class View {
     for (const actor of match.actors) {
       const view = this.actors.get(actor.seat);
       if (!view) continue;
-      view.update(dt, actor);
+      view.update(dt, actor, { camera: this.camera });
     }
   }
 
@@ -359,11 +409,11 @@ export class View {
   }
 
   updateMenu(dt) {
-    this.orbit += dt * 0.09;
+    this.menuOrbit += dt * 0.09;
     const r = 32;
     const cx = this.menuFocus?.x ?? -28;
     const cz = this.menuFocus?.z ?? 0;
-    this.camera.position.set(cx + Math.cos(this.orbit) * r, 16 + Math.sin(this.orbit * 0.7) * 2.2, cz + Math.sin(this.orbit) * r * 0.8);
+    this.camera.position.set(cx + Math.cos(this.menuOrbit) * r, 16 + Math.sin(this.menuOrbit * 0.7) * 2.2, cz + Math.sin(this.menuOrbit) * r * 0.8);
     this.camera.lookAt(cx, 1.5, cz);
   }
 
@@ -455,6 +505,82 @@ export class View {
     if (Math.abs(this.camLift - wantLift) < 0.02) this.camLift = wantLift;
   }
 
+  /** Keep the sun (and its shadow window) over the hall being played. */
+  aimSun(x, z) {
+    this.sun.target.position.set(x, 0, z);
+    this.sun.target.updateMatrixWorld();
+    this.sun.position.set(x + 16, 30, z - 18);
+  }
+
+  /**
+   * Turn the chase camera. dx/dy are CSS pixels of a right-side drag: dragging
+   * right swings the view right, dragging down raises the camera and looks down.
+   */
+  orbit(dx, dy) {
+    this.camYaw -= dx * CAMERA.orbitSensitivity;
+    this.camPitch = clamp(this.camPitch + dy * CAMERA.pitchSensitivity, CAMERA.pitchMin, CAMERA.pitchMax);
+    this.manualAt = performance.now();
+  }
+
+  /**
+   * Start a match (or a hand-placed actor) with the camera behind the runner.
+   * `yawOffset` rotates it a little for staged shots; tests use the defaults.
+   */
+  resetMatchCamera(player, yawOffset = 0, pitch = CAMERA.pitch, dist = CAMERA.distance, absoluteYaw = null) {
+    const yaw = absoluteYaw !== null
+      ? absoluteYaw
+      : (player && Number.isFinite(player.yaw) ? player.yaw : 0) + Math.PI + yawOffset;
+    this.camYaw = yaw;
+    this.camPitch = clamp(pitch, CAMERA.pitchMin, CAMERA.pitchMax);
+    this.camDist = dist;
+    this.camDistWanted = dist;
+    this.manualAt = performance.now() - CAMERA.autoAlignMs - 1;
+    this.frozenPan.x = 0;
+    this.frozenPan.z = 0;
+    this.camLift = 0;
+    if (player) {
+      const pivot = new THREE.Vector3(player.x, (player.y || 0) + CAMERA.lookHeight, player.z);
+      const dir = new THREE.Vector3(
+        Math.sin(this.camYaw) * Math.cos(this.camPitch),
+        Math.sin(this.camPitch),
+        Math.cos(this.camYaw) * Math.cos(this.camPitch),
+      );
+      this.cameraPos.copy(pivot).addScaledVector(dir, this.camDist);
+      this.cameraLook.copy(pivot);
+      this.camera.position.copy(this.cameraPos);
+      this.camera.lookAt(this.cameraLook);
+    }
+  }
+
+  /**
+   * The nearest wall that would sit between the player and the wanted camera
+   * position, as a fraction of the boom (1 = nothing in the way). The camera
+   * never slices through a wall: it pulls in just before one.
+   */
+  rayFraction(pivot, dir, dist) {
+    const view = this.stageView;
+    if (!view || !view.occluders) return 1;
+    const ex = pivot.x + dir.x * dist;
+    const ez = pivot.z + dir.z * dist;
+    let best = 1;
+    for (const occ of view.occluders) {
+      const s = occ.solid;
+      if (!s || !(s.h > 0.9)) continue;
+      const range = segmentRectRange(pivot.x, pivot.z, ex, ez, s.x, s.z, s.hw, s.hd);
+      if (!range) continue;
+      const t0 = Math.max(0, Math.min(1, range[0]));
+      if (t0 >= best) continue;
+      // A low prop can be looked over; a boundary wall cannot.
+      if (!s.always) {
+        const y = pivot.y + dir.y * dist * t0;
+        if (y > s.h + 0.05) continue;
+      }
+      const pad = CAMERA.collisionPad / Math.max(0.001, dist);
+      best = Math.max(0, t0 - pad);
+    }
+    return best;
+  }
+
   updateCamera(match, dt, cameraMode = 'normal') {
     const f = this.focusPoint(match);
     // Unfreeze: the pan eases home so the next chase starts centred.
@@ -465,7 +591,12 @@ export class View {
       if (Math.abs(this.frozenPan.z) < 0.05) this.frozenPan.z = 0;
     }
     const player = match.actors[0];
+    if (player) {
+      const c = floorCenter(match.stage, player.floor);
+      this.aimSun(c.x, c.z);
+    }
     const overhead = cameraMode === 'top' || f.frozen;
+    const pivot = new THREE.Vector3(f.x, f.y + (overhead ? 0.4 : CAMERA.lookHeight), f.z);
     // Lead the chase a little in the direction of travel, so the space ahead is
     // on screen instead of the space already crossed.
     let leadX = 0;
@@ -474,10 +605,55 @@ export class View {
       leadX = Math.sin(player.yaw || 0) * CAMERA.lead;
       leadZ = Math.cos(player.yaw || 0) * CAMERA.lead;
     }
-    const dist = overhead ? CAMERA.topBehind : CAMERA.behind;
-    const height = (overhead ? CAMERA.topHeight : CAMERA.height) + this.camLift;
-    const wanted = new THREE.Vector3(f.x + leadX, f.y + height, f.z + dist);
-    this.cameraPos.lerp(wanted, Math.min(1, dt * (f.frozen ? 3.4 : 5.5)));
+    // No hand on the camera: after a moment, ease in behind the runner so a
+    // chase feels like a chase without ever fighting the player's drag.
+    if (!overhead && player && player.moving && performance.now() - this.manualAt > CAMERA.autoAlignMs) {
+      // Only a runner heading away from the camera earns the auto-follow: a
+      // player strafing across the view keeps the angle they chose.
+      const away = -Math.cos((player.yaw || 0) - this.camYaw);
+      if (away > 0.45) {
+        const behind = (player.yaw || 0) + Math.PI;
+        this.camYaw += angleDelta(this.camYaw, behind) * Math.min(1, dt * CAMERA.autoAlignRate);
+      }
+    }
+
+    let wanted;
+    let look;
+    if (overhead) {
+      const dist = CAMERA.topBehind;
+      const height = CAMERA.topHeight + this.camLift * 0.5;
+      wanted = new THREE.Vector3(pivot.x + Math.sin(this.camYaw) * dist, f.y + height, pivot.z + Math.cos(this.camYaw) * dist);
+      look = new THREE.Vector3(pivot.x + leadX * 0.5, f.y + 0.6, pivot.z + leadZ * 0.5);
+      this.camDistWanted = dist;
+    } else {
+      const pitch = this.camPitch;
+      const dir = new THREE.Vector3(
+        Math.sin(this.camYaw) * Math.cos(pitch),
+        Math.sin(pitch),
+        Math.cos(this.camYaw) * Math.cos(pitch),
+      );
+      // Collision first: how much of the boom is actually free?
+      // A portrait phone sees a narrow slice of the hall: stand a little
+      // further back so the character does not fill it.
+      const baseDist = (this.distanceOverride || CAMERA.distance) * (this.camera.aspect < 1 ? 1.2 : 1);
+      const free = this.rayFraction(pivot, dir, baseDist);
+      // A wall wins over the minimum: with your back to one the camera comes
+      // right up to the body instead of clipping through the wall.
+      const target = Math.max(0.45, baseDist * free);
+      this.camDistWanted = target;
+      // Pull in immediately, ease back out: never a frame inside a wall.
+      const rate = target < this.camDist ? 1 : Math.min(1, dt * 3.2);
+      this.camDist += (target - this.camDist) * rate;
+      wanted = new THREE.Vector3(
+        pivot.x + dir.x * this.camDist + leadX,
+        pivot.y + dir.y * this.camDist + this.camLift,
+        pivot.z + dir.z * this.camDist + leadZ,
+      );
+      look = new THREE.Vector3(pivot.x + leadX * 0.55, pivot.y - 0.1, pivot.z + leadZ * 0.55);
+    }
+    // A slow, heavy follow: the camera trails, it does not stick.
+    const k = 1 - Math.exp(-dt * (f.frozen ? 4.2 : CAMERA.followRate));
+    this.cameraPos.lerp(wanted, k);
     this.camera.position.copy(this.cameraPos);
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
@@ -485,12 +661,19 @@ export class View {
       this.shake = Math.max(0, this.shake - dt * 3);
     }
     this.updateOcclusion(f.frozen ? null : player);
-    this.cameraLook.lerp(new THREE.Vector3(f.x + leadX * 0.5, f.y + 1.2, f.z), Math.min(1, dt * (f.frozen ? 3.6 : 6)));
+    // The fill rides with the camera: whichever side of a block we are looking
+    // at stays readable, and the sun keeps owning the shadow.
+    this.fill.position.copy(this.camera.position).addScaledVector(new THREE.Vector3(0, 1, 0), 4);
+    this.fill.target.position.set(f.x, f.y + 1, f.z);
+    this.fill.target.updateMatrixWorld();
+    const lookK = 1 - Math.exp(-dt * (f.frozen ? 5 : 12));
+    this.cameraLook.lerp(look, lookK);
     this.camera.lookAt(this.cameraLook);
   }
 
   render(dt) {
-    if (this.stageView) this.stageView.update(dt, this.lastMatch || null, this.lastGim || null);
+    if (this.stageView) this.stageView.update(dt, this.lastMatch || null, this.lastGim || null, this.camera);
+    this.stageView?.fadeLabels?.(this.camera);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera);
   }

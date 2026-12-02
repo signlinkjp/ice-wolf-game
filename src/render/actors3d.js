@@ -1,7 +1,10 @@
 /**
- * The cast: articulated toy characters that actually run.
+ * The cast: blocky toy characters that read from across the hall.
  *
- * Two rules, both from Build 37:
+ * Build 39 (look pass) replaces the rounded figurine with a 3-head-tall toy
+ * brick person: a cube head with a big readable face, a box torso wearing a
+ * jacket and a backpack, and box limbs on real pivots. Two rules from Build 37
+ * still hold:
  *
  *   1. Every un-transformed body looks the same. Human, werewolf in human form
  *      and the trap-born third wolf wear one and the same costume, so nobody can
@@ -9,15 +12,15 @@
  *      The local player is told apart by a gold ring on the ice and a gold name
  *      plate — nothing else.
  *   2. The wolf (the master wolf's Wolf Mode, and a werewolf's transform) is the
- *      one body that changes: red horns, a red mantle that flaps, glowing eyes
- *      and a red ring at the feet.
+ *      one body that changes: horns, a mane, a red mantle, glowing eyes and a
+ *      red ring at the feet.
  *
- * The model itself is a rounded head, dark eyes with a highlight, a hood collar
- * and a backpack for silhouette, and real pivots on the shoulders and hips so
- * the stride is a stride. Running adds lean, bounce, arm swing and snow spray.
+ * Direction is part of the design: the face, the zip and the toes point the way
+ * the body runs, while the backpack and the hood make the back obvious, so a
+ * player can tell in one glance whether a body is coming or going.
  */
 import * as THREE from '../../vendor/three.module.js';
-import { blobShadowTexture, labelTexture, standard, glow, texture } from './materials.js';
+import { blobShadowTexture, nameTagTexture, standard, glow, texture } from './materials.js';
 
 const COSTUMES = {
   classic: { human: '#d6f0ff', human2: '#2aa7d8', human3: '#173a52', skin: '#f6d4b6', wolf: '#3b404d', wolf2: '#ff5a5a' },
@@ -28,36 +31,44 @@ const COSTUMES = {
   space: { human: '#d8ecff', human2: '#29b8e0', human3: '#1d2743', skin: '#f2c9a0', wolf: '#5a6a92', wolf2: '#59e1ff' },
 };
 
-const labelCache = new Map();
-
-function labelSprite(text, color = '#ffffff', bg = 'rgba(10,24,44,0.78)') {
-  const key = `${text}|${color}|${bg}`;
-  if (labelCache.has(key)) return labelCache.get(key).clone();
-  const tex = labelTexture(text, color, bg);
+/**
+ * A name plate owns its texture: the canvas is 512 px wide, and a stage change
+ * rebuilds every actor, so the plate must be released with the body instead of
+ * piling up on the GPU.
+ */
+function labelSprite(text, color, bg) {
+  const tex = nameTagTexture(text, { color, background: bg });
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  mat.userData.ownsMap = true;
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.1, 0.78, 1);
+  sprite.scale.set(2.55, 0.8, 1);
   sprite.renderOrder = 10;
-  labelCache.set(key, sprite);
-  return sprite.clone();
+  return sprite;
 }
 
-/** A rounded body panel: a box whose corners are pulled in. */
-function roundedBox(w, h, d, radius, material) {
-  const geo = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
+/** A box whose edges are softened a little, so it reads as a toy brick. */
+function block(w, h, d, material, bevel = 0.06) {
+  const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
-  const k = Math.max(0.4, Math.min(0.92, 1 - radius / Math.max(w, h, d)));
+  const kx = 1 - bevel / Math.max(w, 0.001);
+  const ky = 1 - bevel / Math.max(h, 0.001);
+  const kz = 1 - bevel / Math.max(d, 0.001);
   for (let i = 0; i < pos.count; i += 1) {
     v.fromBufferAttribute(pos, i);
-    // Pull the corners in along the diagonal, so the toy reads soft, not boxy.
-    if (Math.abs(v.x) > (w / 2) * 0.99 && Math.abs(v.y) > (h / 2) * 0.99 && Math.abs(v.z) > (d / 2) * 0.99) {
-      v.multiplyScalar(k);
+    const cx = Math.abs(v.x) > w / 2 - 1e-4;
+    const cy = Math.abs(v.y) > h / 2 - 1e-4;
+    const cz = Math.abs(v.z) > d / 2 - 1e-4;
+    if (cx && cy && cz) {
+      v.set(v.x * kx, v.y * ky, v.z * kz);
+      pos.setXYZ(i, v.x, v.y, v.z);
     }
-    pos.setXYZ(i, v.x, v.y, v.z);
   }
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, material);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  return mesh;
 }
 
 export class ActorView {
@@ -67,163 +78,209 @@ export class ActorView {
     const costume = COSTUMES[stage.id] || COSTUMES.classic;
     this.costume = costume;
     this.group = new THREE.Group();
-    this.group.scale.setScalar(1.08);
+    this.group.scale.setScalar(1.02);
     this.body = new THREE.Group();
     this.group.add(this.body);
 
     const isPlayer = actor.seat === 0;
     // One costume for every body. The stage only tints the jacket, exactly the
     // same for player and CPU, human and wolf alike.
-    const shirt = standard({ color: costume.human2, roughness: 0.72 });
-    const pants = standard({ color: costume.human3, roughness: 0.8 });
-    const skin = standard({ color: costume.skin, roughness: 0.75 });
-    const accent = standard({ color: costume.human, roughness: 0.5 });
+    const shirt = standard({ color: costume.human2, roughness: 0.78 });
+    const shirtDark = standard({ color: new THREE.Color(costume.human2).multiplyScalar(0.82).getStyle(), roughness: 0.8 });
+    const pants = standard({ color: costume.human3, roughness: 0.84 });
+    const skin = standard({ color: costume.skin, roughness: 0.78 });
+    const accent = standard({ color: costume.human, roughness: 0.55 });
     const shoeMat = standard({ color: '#1b2433', roughness: 0.85 });
-    const packMat = standard({ color: costume.human3, roughness: 0.7 });
+    const packMat = standard({ color: costume.human3, roughness: 0.72 });
 
-    // Torso: a soft barrel with a jacket zip and a hood collar.
-    this.torso = roundedBox(0.64, 0.74, 0.42, 0.24, shirt);
-    this.torso.position.y = 1.12;
-    this.torso.castShadow = true;
+    /* ---- torso: a jacket with a collar, zip and a backpack ---- */
+    this.torso = block(0.78, 0.64, 0.46, shirt, 0.07);
+    this.torso.position.y = 1.02;
     this.body.add(this.torso);
-    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.6, 0.03), accent);
-    zip.position.set(0, 1.14, 0.22);
+    const shoulder = block(0.86, 0.16, 0.5, shirtDark, 0.06);
+    shoulder.position.y = 1.3;
+    this.body.add(shoulder);
+    const zip = block(0.07, 0.52, 0.04, accent, 0.01);
+    zip.position.set(0, 1.02, 0.24);
+    zip.castShadow = false;
     this.body.add(zip);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.09, 6, 14), accent);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 1.48;
+    const collar = block(0.46, 0.12, 0.34, accent, 0.04);
+    collar.position.set(0, 1.36, 0.02);
     this.body.add(collar);
-    // Backpack: the silhouette that reads at a distance, the same on everybody.
-    const pack = roundedBox(0.42, 0.46, 0.24, 0.12, packMat);
-    pack.position.set(0, 1.18, -0.3);
-    pack.castShadow = true;
+    // Backpack: the shape that says "back" from thirty metres away.
+    const pack = block(0.52, 0.5, 0.26, packMat, 0.07);
+    pack.position.set(0, 1.06, -0.34);
     this.body.add(pack);
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.04), accent);
-    strap.position.set(0, 1.34, -0.4);
-    this.body.add(strap);
+    const packFlap = block(0.4, 0.12, 0.06, accent, 0.02);
+    packFlap.position.set(0, 1.24, -0.48);
+    packFlap.castShadow = false;
+    this.body.add(packFlap);
+    const packStrap = block(0.5, 0.06, 0.04, accent, 0.01);
+    packStrap.position.set(0, 0.98, -0.48);
+    packStrap.castShadow = false;
+    this.body.add(packStrap);
 
-    // Head: a rounded skull with a jaw, eyes with a highlight and a mouth.
+    /* ---- head: a cube with a big face ---- */
     this.head = new THREE.Group();
-    this.head.position.y = 1.72;
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 12), skin);
-    skull.scale.set(1.06, 1.0, 0.98);
-    skull.castShadow = true;
+    this.head.position.y = 1.66;
+    const skull = block(0.66, 0.62, 0.62, skin, 0.08);
     this.head.add(skull);
-    const jaw = roundedBox(0.3, 0.16, 0.2, 0.08, skin);
-    jaw.position.set(0, -0.24, 0.12);
-    this.head.add(jaw);
+    // Hair covers the back and sides, so the head is never a blank cube when
+    // the camera looks over the shoulder.
+    const hairMat = standard({ color: '#4a3529', roughness: 0.9 });
+    const hairBack = block(0.7, 0.34, 0.14, hairMat, 0.04);
+    hairBack.position.set(0, 0.16, -0.28);
+    this.head.add(hairBack);
+    for (const sx of [-1, 1]) {
+      const side = block(0.08, 0.3, 0.4, hairMat, 0.03);
+      side.position.set(sx * 0.31, 0.18, -0.1);
+      this.head.add(side);
+    }
+    // Hair / knit cap: a blocky cap with a brim and a pom.
+    const hair = block(0.7, 0.2, 0.66, shirtDark, 0.05);
+    hair.position.y = 0.34;
+    hair.castShadow = true;
+    this.head.add(hair);
+    const brim = block(0.72, 0.08, 0.68, accent, 0.02);
+    brim.position.y = 0.24;
+    brim.castShadow = false;
+    this.head.add(brim);
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 7), standard({ color: '#ffffff', roughness: 0.6 }));
+    pom.position.y = 0.47;
+    this.head.add(pom);
+    // The face.
     const eyeWhiteMat = standard({ color: '#ffffff', roughness: 0.35 });
-    this.eyeMat = new THREE.MeshStandardMaterial({
-      color: '#151b26',
-      emissive: '#000000',
-      emissiveIntensity: 0,
-      roughness: 0.3,
-    });
+    this.eyeMat = new THREE.MeshStandardMaterial({ color: '#151b26', emissive: '#000000', emissiveIntensity: 0, roughness: 0.3 });
     this.eyes = [];
-    for (const sx of [-0.13, 0.13]) {
-      const white = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), eyeWhiteMat);
-      white.position.set(sx, 0.03, 0.28);
-      white.scale.set(1, 1.15, 0.6);
+    for (const sx of [-1, 1]) {
+      const white = block(0.17, 0.19, 0.04, eyeWhiteMat, 0.01);
+      white.position.set(sx * 0.15, 0.06, 0.315);
+      white.castShadow = false;
       this.head.add(white);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), this.eyeMat);
-      pupil.position.set(sx + Math.sign(sx) * 0.012, 0.03, 0.33);
+      const pupil = block(0.09, 0.12, 0.03, this.eyeMat, 0.01);
+      pupil.position.set(sx * 0.15, 0.05, 0.34);
+      pupil.castShadow = false;
       this.head.add(pupil);
       this.eyes.push(pupil);
-      const spark = new THREE.Mesh(new THREE.SphereGeometry(0.019, 6, 5), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-      spark.position.set(sx - 0.02, 0.06, 0.37);
-      this.head.add(spark);
+      const brow = block(0.15, 0.032, 0.03, standard({ color: '#3a2a22', roughness: 0.6 }), 0.01);
+      brow.position.set(sx * 0.15, 0.19, 0.325);
+      brow.rotation.z = sx * 0.04;
+      brow.castShadow = false;
+      this.head.add(brow);
     }
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.035, 0.04), standard({ color: '#2a1e18', roughness: 0.6 }));
-    brow.position.set(0, 0.16, 0.3);
-    this.head.add(brow);
-    this.mouth = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.03), standard({ color: '#7d3b3b', roughness: 0.6 }));
-    this.mouth.position.set(0, -0.14, 0.31);
+    // A nose block and a smile: both tell the front from the back at a glance.
+    const nose = block(0.1, 0.1, 0.08, skin, 0.02);
+    nose.position.set(0, -0.05, 0.33);
+    nose.castShadow = false;
+    this.head.add(nose);
+    this.mouth = block(0.13, 0.035, 0.03, standard({ color: '#7d3a46', roughness: 0.6 }), 0.01);
+    this.mouth.position.set(0, -0.16, 0.325);
+    this.mouth.castShadow = false;
     this.head.add(this.mouth);
-    // A knit beanie, the same on every body: it gives the silhouette a top and
-    // stops the head reading as a bare egg from behind.
-    const knit = standard({ color: costume.human2, roughness: 0.85 });
-    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.44), knit);
-    beanie.position.y = 0.1;
-    beanie.castShadow = true;
-    this.head.add(beanie);
-    const brim = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.05, 6, 20), knit);
-    brim.rotation.x = Math.PI / 2;
-    brim.position.y = 0.14;
-    this.head.add(brim);
-    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 7), standard({ color: '#ffffff', roughness: 0.6 }));
-    pom.position.set(0, 0.4, 0);
-    this.head.add(pom);
+    // Ears.
+    for (const sx of [-1, 1]) {
+      const ear = block(0.08, 0.16, 0.12, skin, 0.02);
+      ear.position.set(sx * 0.35, 0.0, 0);
+      this.head.add(ear);
+    }
     this.body.add(this.head);
 
-    // Limbs with real pivots.
-    const armGeo = new THREE.BoxGeometry(0.16, 0.46, 0.17);
-    this.armL = new THREE.Group();
-    this.armL.position.set(-0.38, 1.4, 0);
-    const armLMesh = new THREE.Mesh(armGeo, shirt);
-    armLMesh.castShadow = true;
-    armLMesh.position.y = -0.22;
-    this.armL.add(armLMesh);
-    const handL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 7), skin);
-    handL.position.y = -0.46;
-    this.armL.add(handL);
-    this.armR = new THREE.Group();
-    this.armR.position.set(0.38, 1.4, 0);
-    const armRMesh = new THREE.Mesh(armGeo, shirt);
-    armRMesh.castShadow = true;
-    armRMesh.position.y = -0.22;
-    this.armR.add(armRMesh);
-    const handR = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 7), skin);
-    handR.position.y = -0.46;
-    this.armR.add(handR);
-    const legGeo = new THREE.BoxGeometry(0.22, 0.6, 0.24);
-    this.legL = new THREE.Group();
-    this.legL.position.set(-0.17, 0.72, 0);
-    const legLMesh = new THREE.Mesh(legGeo, pants);
-    legLMesh.castShadow = true;
-    legLMesh.position.y = -0.3;
-    this.legL.add(legLMesh);
-    this.legR = new THREE.Group();
-    this.legR.position.set(0.17, 0.72, 0);
-    const legRMesh = new THREE.Mesh(legGeo, pants);
-    legRMesh.castShadow = true;
-    legRMesh.position.y = -0.3;
-    this.legR.add(legRMesh);
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.1, 0.44), shoeMat);
-    belt.position.y = 0.78;
-    this.body.add(belt);
-    for (const leg of [this.legL, this.legR]) {
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.15, 0.38), shoeMat);
-      shoe.position.set(0, -0.61, 0.06);
-      leg.add(shoe);
-    }
+    /* ---- limbs on real pivots ---- */
+    const armGeoW = 0.2;
+    const makeArm = (sx) => {
+      const g = new THREE.Group();
+      g.position.set(sx * 0.5, 1.26, 0);
+      const upper = block(armGeoW, 0.56, 0.22, shirt, 0.05);
+      upper.position.y = -0.26;
+      g.add(upper);
+      const cuff = block(0.22, 0.1, 0.24, accent, 0.02);
+      cuff.position.y = -0.52;
+      cuff.castShadow = false;
+      g.add(cuff);
+      const hand = block(0.19, 0.16, 0.2, skin, 0.05);
+      hand.position.y = -0.64;
+      g.add(hand);
+      return g;
+    };
+    this.armL = makeArm(-1);
+    this.armR = makeArm(1);
+    const makeLeg = (side) => {
+      const g = new THREE.Group();
+      g.position.set(side * 0.19, 0.7, 0);
+      const leg = block(0.26, 0.58, 0.28, pants, 0.06);
+      leg.position.y = -0.29;
+      g.add(leg);
+      const shoe = block(0.3, 0.16, 0.4, shoeMat, 0.05);
+      shoe.position.set(0, -0.62, 0.05);
+      g.add(shoe);
+      return g;
+    };
+    this.legL = makeLeg(-1);
+    this.legR = makeLeg(1);
     this.body.add(this.armL, this.armR, this.legL, this.legR);
 
-    // ---- the wolf form: horns, mantle, claws, glowing eyes ----
+    /* ---- the wolf form: horns, mane, cloak, glowing eyes ---- */
     this.wolf = new THREE.Group();
     this.wolf.visible = false;
-    const hornMat = standard({ color: '#ffd9d0', emissive: '#ff3b3b', emissiveIntensity: 0.55, roughness: 0.35 });
+    const hornMat = standard({ color: '#ffe0d6', emissive: '#ff3b3b', emissiveIntensity: 0.7, roughness: 0.4 });
     for (const sx of [-1, 1]) {
-      // The wolf group lives in body space, so the horns belong at head height.
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.5, 8), hornMat);
-      horn.position.set(sx * 0.2, 2.12, 0.04);
-      horn.rotation.z = -sx * 0.32;
-      horn.rotation.x = -0.12;
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.62, 6), hornMat);
+      horn.position.set(sx * 0.24, 2.18, 0.02);
+      horn.rotation.z = -sx * 0.3;
       this.wolf.add(horn);
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.34, 5), hornMat);
-      ear.position.set(sx * 0.3, 1.86, -0.12);
-      ear.rotation.z = -sx * 0.55;
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.36, 4), hornMat);
+      ear.position.set(sx * 0.3, 1.94, -0.16);
+      ear.rotation.z = -sx * 0.5;
       this.wolf.add(ear);
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), hornMat);
+      claw.position.set(sx * 0.5, 0.55, 0.14);
+      this.wolf.add(claw);
     }
-    // Eyes burn red while the wolf is out.
+    const mane = block(0.9, 0.3, 0.7, standard({ color: '#2a2430', roughness: 0.9 }), 0.08);
+    mane.position.y = 1.46;
+    this.wolf.add(mane);
+    // A fur vest over the jacket: from behind the wolf is dark and heavy, not a
+    // human in a red flag.
+    const vest = block(0.84, 0.56, 0.5, standard({ color: '#2f2a38', roughness: 0.92 }), 0.06);
+    vest.position.y = 1.04;
+    this.wolf.add(vest);
+    const chest = block(0.5, 0.2, 0.06, standard({ color: '#ff5a5a', emissive: '#7d1024', emissiveIntensity: 0.5, roughness: 0.5 }), 0.02);
+    chest.position.set(0, 1.2, 0.27);
+    this.wolf.add(chest);
     this.wolfEyeMat = new THREE.MeshBasicMaterial({ color: '#ff2f2f' });
-    for (const sx of [-0.13, 0.13]) {
-      const glowEye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), this.wolfEyeMat);
-      glowEye.position.set(sx, 1.75, 0.31);
+    for (const sx of [-0.15, 0.15]) {
+      const glowEye = block(0.11, 0.07, 0.04, this.wolfEyeMat, 0.005);
+      glowEye.position.set(sx, 1.73, 0.34);
       this.wolf.add(glowEye);
     }
+    // A toothy muzzle.
+    const muzzle = block(0.28, 0.16, 0.14, standard({ color: '#20242e', roughness: 0.8 }), 0.04);
+    muzzle.position.set(0, 1.55, 0.34);
+    this.wolf.add(muzzle);
+    for (const sx of [-0.07, 0.07]) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 3), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+      tooth.position.set(sx, 1.49, 0.41);
+      tooth.rotation.x = Math.PI;
+      this.wolf.add(tooth);
+    }
     // The mantle: a mesh grid so it can actually flap.
-    this.capeGeo = new THREE.PlaneGeometry(0.9, 1.0, 3, 4);
+    this.capeGeo = new THREE.PlaneGeometry(0.74, 0.74, 4, 5);
     this.capeBase = this.capeGeo.attributes.position.array.slice();
+    // A torn, flared hem: the shoulders are narrow, the bottom is wide and
+    // jagged, so the mantle reads as cloth instead of a flag.
+    {
+      const pos = this.capeGeo.attributes.position;
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const k = 0.72 + ((0.37 - Math.min(0.37, Math.max(-0.37, y))) / 0.74) * 0.5;
+        pos.setX(i, x * k);
+        if (y < -0.3) pos.setY(i, y + ((i % 3) * 0.05));
+      }
+      this.capeBase = pos.array.slice();
+      pos.needsUpdate = true;
+      this.capeGeo.computeVertexNormals();
+    }
     const capeMat = new THREE.MeshStandardMaterial({
       color: '#c9304a',
       roughness: 0.7,
@@ -232,66 +289,85 @@ export class ActorView {
       emissiveIntensity: 0.3,
     });
     this.cape = new THREE.Mesh(this.capeGeo, capeMat);
-    this.cape.position.set(0, 1.05, -0.3);
+    this.cape.position.set(0, 1.02, -0.32);
     this.cape.rotation.x = 0.12;
     this.wolf.add(this.cape);
-    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 14), glow('#ff5a5a', 0.85));
+    for (const sx of [-1, 1]) {
+      const pad = block(0.22, 0.16, 0.4, standard({ color: '#2a2430', roughness: 0.95 }), 0.04);
+      pad.position.set(sx * 0.44, 1.3, 0);
+      this.wolf.add(pad);
+    }
+    const tail = block(0.14, 0.46, 0.14, standard({ color: '#2a2430', roughness: 0.95 }), 0.04);
+    tail.position.set(0, 0.74, -0.5);
+    tail.rotation.x = -0.85;
+    this.wolf.add(tail);
+    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 14), glow('#ff5a5a', 0.85));
     collarRing.rotation.x = Math.PI / 2;
-    collarRing.position.set(0, 1.5, -0.16);
+    collarRing.position.set(0, 1.38, 0);
     this.wolf.add(collarRing);
     this.body.add(this.wolf);
 
-    // The wolf's own ground ring (red), and the player's gold one.
+    /* ---- ground rings ---- */
     if (isPlayer) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 8, 24), glow('#ffd166', 0.85));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.055, 8, 28), glow('#ffd166', 0.9));
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.05;
       this.group.add(ring);
       this.ring = ring;
     }
-    const wolfRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.06, 8, 26), glow('#ff3b3b', 0.9));
+    const wolfRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.065, 8, 28), glow('#ff3b3b', 0.95));
     wolfRing.rotation.x = -Math.PI / 2;
-    wolfRing.position.y = 0.04;
+    wolfRing.position.y = 0.045;
     wolfRing.visible = false;
     this.group.add(wolfRing);
     this.wolfRing = wolfRing;
 
-    // Shadow.
+    // Soft contact shadow.
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.15, 1.15),
+      new THREE.PlaneGeometry(1.35, 1.35),
       new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }),
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.03;
     this.group.add(shadow);
+    this.shadow = shadow;
 
-    // Ice block, shown instead of the body while frozen.
+    /* ---- frozen ice block ---- */
     const iceMat = new THREE.MeshStandardMaterial({
       map: texture('assets/ice_freeze.png', 1, 1),
-      color: '#bfefff',
+      color: '#8fe2ff',
       transparent: true,
-      opacity: 0.92,
-      roughness: 0.1,
-      metalness: 0.1,
-      emissive: '#6fd6ff',
-      emissiveIntensity: 0.18,
+      opacity: 0.9,
+      roughness: 0.08,
+      metalness: 0.2,
+      emissive: '#38b6ea',
+      emissiveIntensity: 0.45,
     });
-    this.ice = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.75, 1.15), iceMat);
-    this.ice.position.y = 0.9;
+    this.ice = new THREE.Mesh(new THREE.BoxGeometry(1.28, 2.0, 1.28), iceMat);
+    this.ice.position.y = 1.0;
     this.ice.visible = false;
+    this.ice.castShadow = true;
     this.group.add(this.ice);
+    // Bright edges make the block read as cut ice, not a blue box.
+    const iceEdge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(this.ice.geometry),
+      new THREE.LineBasicMaterial({ color: '#eafaff', transparent: true, opacity: 0.95 }),
+    );
+    iceEdge.position.copy(this.ice.position);
+    this.ice.add(iceEdge);
 
-    // Name tag.
+    /* ---- name plate ---- */
     this.label = labelSprite(
       actor.displayName || actor.name,
       isPlayer ? '#ffe38a' : '#ffffff',
-      isPlayer ? 'rgba(48,34,8,0.8)' : 'rgba(10,24,44,0.78)',
+      isPlayer ? 'rgba(48,34,8,0.86)' : 'rgba(10,24,44,0.82)',
     );
-    this.label.position.y = 2.5;
+    this.label.position.y = 2.55;
     this.group.add(this.label);
 
     this.phase = Math.random() * Math.PI * 2;
     this.puffAt = 0;
+    this.hopT = -1;
     this.position = new THREE.Vector3(actor.x, 0, actor.z);
     this.group.position.copy(this.position);
     this.onPuff = null;
@@ -301,9 +377,16 @@ export class ActorView {
     if (this.labelText === text) return;
     this.labelText = text;
     const isPlayer = this.actor.seat === 0;
-    const sprite = labelSprite(text, isPlayer ? '#ffe38a' : '#ffffff', isPlayer ? 'rgba(48,34,8,0.8)' : 'rgba(10,24,44,0.78)');
+    const sprite = labelSprite(text, isPlayer ? '#ffe38a' : '#ffffff', isPlayer ? 'rgba(48,34,8,0.86)' : 'rgba(10,24,44,0.82)');
     this.label.material.map = sprite.material.map;
     this.label.material.needsUpdate = true;
+  }
+
+  /** A cosmetic hop: no rule, no collision change, just the body leaving the ice. */
+  jump() {
+    if (this.hopT >= 0) return;
+    this.hopT = 0;
+    if (this.onPuff) this.onPuff(this.group.position);
   }
 
   update(dt, actor, opts = {}) {
@@ -326,18 +409,33 @@ export class ActorView {
     this.ice.visible = frozen && actor.state === 'frozen';
     this.eyeMat.emissive.set(wolfOn ? '#ff2f2f' : '#000000');
     this.eyeMat.emissiveIntensity = wolfOn ? 0.9 : 0;
+    if (this.shadow) this.shadow.visible = !actor.out && !frozen;
 
     if (this.label) {
-      this.label.position.y = 2.5;
-      this.label.material.opacity = actor.out ? 0.3 : 1;
+      // Keep the plate readable at distance: grow it a little as the camera
+      // pulls away, but never so big that it hides the hall.
+      const cam = opts.camera;
+      let k = 1;
+      let op = actor.out ? 0.3 : 1;
+      if (cam) {
+        const d = Math.hypot(cam.position.x - this.group.position.x, cam.position.y - this.group.position.y, cam.position.z - this.group.position.z);
+        k = Math.min(1.5, Math.max(1, d / 9));
+        // Right next to the lens the plate would cover the body it names.
+        if (d < 3.2) op *= Math.max(0.2, d / 3.2);
+      }
+      this.label.position.y = 2.55;
+      this.label.scale.set(2.55 * k, 0.8 * k, 1);
+      this.label.material.opacity = op;
     }
 
     if (frozen) {
       if (this.ice.visible) {
-        this.ice.rotation.y += dt * 0.2;
-        this.ice.material.emissiveIntensity = 0.15 + Math.sin(performance.now() / 600) * 0.06;
+        this.ice.rotation.y += dt * 0.12;
+        this.ice.material.emissiveIntensity = 0.22 + Math.sin(performance.now() / 600) * 0.07;
       }
       if (this.ring) this.ring.visible = false;
+      this.body.position.y = 0;
+      this.hopT = -1;
       return;
     }
 
@@ -356,20 +454,33 @@ export class ActorView {
     this.legR.rotation.x = -swing;
     this.armL.rotation.x = -swing * 0.95;
     this.armR.rotation.x = swing * 0.95;
-    this.armL.rotation.z = running ? 0.12 : 0.03 + Math.sin(this.phase * 0.5) * 0.02;
+    this.armL.rotation.z = running ? 0.1 : 0.03 + Math.sin(this.phase * 0.5) * 0.02;
     this.armR.rotation.z = -this.armL.rotation.z;
-    const bob = running ? Math.abs(Math.sin(this.phase)) * (wolf ? 0.1 : 0.12) : Math.sin(this.phase) * 0.012;
-    this.body.position.y = bob;
+    const bob = running ? Math.abs(Math.sin(this.phase)) * (wolf ? 0.1 : 0.11) : Math.sin(this.phase) * 0.012;
+
+    // The hop: a short arc that only lives on the body, never in the rules.
+    let hop = 0;
+    if (this.hopT >= 0) {
+      this.hopT += dt;
+      const T = 0.46;
+      const u = Math.min(1, this.hopT / T);
+      hop = Math.sin(u * Math.PI) * 0.85;
+      if (u >= 1) {
+        this.hopT = -1;
+        if (this.onPuff) this.onPuff(this.group.position);
+      }
+    }
+    this.body.position.y = bob + hop;
     // A wolf leans into the chase; a runner leans into the stride.
-    this.body.rotation.x = running ? (wolf ? 0.3 : 0.18) : 0.02;
+    this.body.rotation.x = running ? (wolf ? 0.24 : 0.14) : 0.02;
     this.body.rotation.z = running ? Math.sin(this.phase) * 0.05 : Math.sin(this.phase * 0.7) * 0.01;
     // Squash on the landing frame.
-    const squash = running ? 1 + Math.cos(this.phase * 2) * 0.04 : 1;
+    const squash = running ? 1 + Math.cos(this.phase * 2) * 0.035 : 1;
     this.body.scale.set(2 - squash, squash, 1);
     // The head leads the run, and tips back into the wolf's glare.
-    this.head.rotation.x = running ? -0.12 : Math.sin(this.phase * 0.4) * 0.04;
+    this.head.rotation.x = running ? -0.1 : Math.sin(this.phase * 0.4) * 0.04;
     this.head.rotation.y = running ? 0 : Math.sin(this.phase * 0.3) * 0.12;
-    this.mouth.scale.y = running ? 1.6 : 1;
+    this.mouth.scale.y = running ? 1.4 : 1;
 
     // The mantle flaps: vertex wave, cheap but alive.
     if (wolfOn) {

@@ -50,6 +50,12 @@ export class UI {
       infectBtn: $('infectBtn'),
       infectLabel: $('infectLabel'),
       stampBtn: $('stampBtn'),
+      jumpBtn: $('jumpBtn'),
+      jumpLabel: $('jumpLabel'),
+      actionPrompt: $('actionPrompt'),
+      actionIcon: $('actionIcon'),
+      promptText: $('promptText'),
+      radar: $('radar'),
       stampBar: $('stampBar'),
       spectate: $('spectateBar'),
       specText: $('specText'),
@@ -139,6 +145,7 @@ export class UI {
     hold('actionBtn', 'action');
     click('wolfBtn', () => this.h.onWolf());
     click('infectBtn', () => this.h.onInfect());
+    click('jumpBtn', () => this.h.onJump());
 
     this.el.sheet.addEventListener('click', (e) => {
       if (e.target === this.el.sheet) this.closeSheet();
@@ -172,6 +179,8 @@ export class UI {
     set('gateKey', 'hud.gate');
     set('roleKey', 'hud.role');
     set('actionLabel', this.actionLabelKey);
+    set('actionIcon', this.actionIcon);
+    set('jumpLabel', 'action.jump');
     set('wolfLabel', 'action.wolf');
     set('infectLabel', 'action.infect');
     set('briefStart', 'brief.ready');
@@ -183,7 +192,12 @@ export class UI {
     $('proState').textContent = this.pro ? t('pro.owned') : '';
     this.updateStageLabel();
     this.updateHint();
-    if (this.sheetBuilder) this.sheetBuilder();
+    // A language or text-size change rebuilds the open sheet from scratch: the
+    // builders append, so the body has to be cleared first or the sheet doubles.
+    if (this.sheetBuilder) {
+      this.el.sheetBody.innerHTML = '';
+      this.sheetBuilder();
+    }
   }
 
   setSettings(settings) {
@@ -750,10 +764,12 @@ export class UI {
   /* HUD                                                                 */
   /* ------------------------------------------------------------------ */
 
-  setAction(key) {
-    if (this.actionLabelKey === key) return;
+  setAction(key, icon = '✦') {
+    if (this.actionLabelKey === key && this.actionIcon === icon) return;
     this.actionLabelKey = key;
+    this.actionIcon = icon;
     this.el.actionLabel.textContent = t(key);
+    this.el.actionIcon.textContent = icon;
   }
 
   setActionProgress(ratio) {
@@ -810,6 +826,130 @@ export class UI {
     }
 
     this.el.hint.textContent = opts.hint || this.hintFor(match);
+
+    // The contextual action: nothing in the corner until something is in reach.
+    const near = this.nearAction(match);
+    this.el.actionPrompt.classList.toggle('hidden', !near);
+    if (near) {
+      if (near.kind === 'switch') {
+        this.setAction('sign.switch', '⚡');
+        this.el.promptText.textContent = t('prompt.switch');
+      } else {
+        this.setAction('action.rescue', '✚');
+        this.el.promptText.textContent = t('prompt.rescue');
+      }
+      this.el.actionPrompt.classList.toggle('ready', Boolean(player.rescueHold || player.switchHold));
+    }
+    this.drawRadar(match, opts.camYaw);
+  }
+
+  /** What the big action would do right here, or null when there is nothing. */
+  nearAction(match) {
+    const p = match.actors[0];
+    if (!p || p.state !== 'active' || p.out) return null;
+    let best = null;
+    if (p.role === 'human') {
+      for (const a of match.actors) {
+        if (a.seat === 0 || a.state !== 'frozen' || a.floor !== p.floor) continue;
+        const d = Math.hypot((a.frozenX ?? a.x) - p.x, (a.frozenZ ?? a.z) - p.z);
+        if (d <= 2.6 && (!best || d < best.d)) best = { kind: 'rescue', d };
+      }
+    }
+    if (!best) {
+      for (const s of match.switches) {
+        if (s.active || s.floor !== p.floor) continue;
+        const d = Math.hypot(s.x - p.x, s.z - p.z);
+        if (d <= 2.0 && (!best || d < best.d)) best = { kind: 'switch', d };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Build 39: a small round map, turned with the camera. It shows only what is
+   * already public on the ice — frozen teammates, live switches and the gate —
+   * never a role.
+   */
+  drawRadar(match, camYaw = 0) {
+    const cv = this.el.radar;
+    if (!cv || !match) return;
+    const now = performance.now();
+    if (now - (this.radarAt || 0) < 90) return;
+    this.radarAt = now;
+    const ctx = cv.getContext('2d');
+    const S = cv.width;
+    const c = S / 2;
+    const R = c - 7;
+    ctx.clearRect(0, 0, S, S);
+    const p = match.actors[0];
+    if (!p) return;
+    // Rings and a forward wedge.
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    for (const k of [0.45, 0.72, 1]) {
+      ctx.beginPath();
+      ctx.arc(c, c, R * k, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(c, c - R);
+    ctx.lineTo(c - 9, c - R + 16);
+    ctx.lineTo(c + 9, c - R + 16);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fill();
+
+    const s = Math.sin(camYaw);
+    const co = Math.cos(camYaw);
+    const range = 30;
+    const plot = (wx, wz, color, radius, glow = false) => {
+      const dx = wx - p.x;
+      const dz = wz - p.z;
+      const rx = co * dx - s * dz;
+      const ry = s * dx + co * dz;
+      const d = Math.hypot(rx, ry);
+      if (d > range) return;
+      const k = Math.min(1, d / range) * (R - 10);
+      const px = c + (rx / (d || 1)) * k;
+      const py = c + (ry / (d || 1)) * k;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      if (glow) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8;
+      }
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    };
+    for (const a of match.actors) {
+      if (a.seat === 0 || a.state !== 'frozen') continue;
+      if (a.floor !== p.floor) continue;
+      plot(a.frozenX ?? a.x, a.frozenZ ?? a.z, '#7fe8ff', 4.5, true);
+    }
+    for (const s2 of match.switches) {
+      if (s2.active || s2.floor !== p.floor) continue;
+      plot(s2.x, s2.z, '#ffc247', 3.6, true);
+    }
+    for (const g of match.gates) {
+      if (g.floor !== p.floor) continue;
+      plot(g.x, g.z, g.open ? '#3dffa1' : '#ff7b6b', g.open ? 5 : 3.4, true);
+    }
+    // The player: always the centre, always facing up.
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6, 7);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-6, 7);
+    ctx.closePath();
+    ctx.fillStyle = '#ffe38a';
+    ctx.strokeStyle = 'rgba(10,30,48,0.65)';
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   hintFor(match) {
@@ -891,9 +1031,10 @@ export class UI {
 
   setStick(x, y, visible = true) {
     const knob = this.el.stickKnob;
-    const r = 34;
+    const r = 42;
     knob.style.transform = `translate(${x * r}px, ${y * r}px)`;
-    this.el.stick.style.opacity = visible ? '0.95' : '0.55';
+    this.el.stick.style.opacity = visible ? '0.98' : '0.72';
+    this.el.stick.classList.toggle('active', visible);
   }
 
   moveStickTo(clientX, clientY) {
