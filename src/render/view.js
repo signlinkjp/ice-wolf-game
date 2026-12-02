@@ -22,7 +22,7 @@ import { buildStage, decorateZones } from './stage3d.js';
 import { clearTextureCache } from './materials.js';
 import { ActorView } from './actors3d.js';
 import { Effects } from './effects.js';
-import { warningCandidates, wallBlocksSight } from '../core/hud-map.js';
+import { warningCandidates, wallBlocksSight, warningScreenPoint } from '../core/hud-map.js';
 import { audio } from '../audio.js';
 
 /** A soft vertical sky gradient so the backdrop is not one flat colour. */
@@ -689,13 +689,13 @@ export class View {
       const av = this.actors.get(a.seat);
       if (!av?.group.visible || !av.wolf.visible || !av.body.visible) continue;
       const pos = av.group.position;
-      let visible = false;
       let highest = null;
       // Two body heights plus the head/ears; use rendered, interpolated location.
       for (const h of [1.75, 1.2, 0.65]) {
         const target = new THREE.Vector3(pos.x, pos.y + h * av.group.scale.y, pos.z);
         const projected = target.clone().project(camera);
-        if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 0.99 || Math.abs(projected.y) > 0.99) continue;
+        const screen = warningScreenPoint(projected, target.clone().applyMatrix4(camera.matrixWorldInverse).z);
+        if (!screen) continue;
         if (wallBlocksSight(match.stage, p.floor, eye, target, doors)) continue;
         const dir = target.clone().sub(eye);
         const length = dir.length();
@@ -708,12 +708,10 @@ export class View {
           return mat && mat.visible !== false && (!mat.transparent || mat.opacity >= 0.8);
         });
         if (blocked) continue;
-        visible = true;
-        if (!highest || projected.y > highest.y) highest = projected;
+        highest = screen;
+        break; // Highest visible body sample is enough; avoid extra raycasts.
       }
-      if (!visible) continue;
-      results.push({ seat: a.seat, x: Math.min(0.97, Math.max(0.03, (highest.x+1)/2)),
-        y: Math.min(0.96, Math.max(0.04, (1-highest.y)/2)) });
+      if (highest) results.push({ seat: a.seat, ...highest });
     }
     return results;
   }

@@ -940,7 +940,7 @@ export class UI {
         layer.append(node);
       }
       node.style.left = (w.x * 100) + '%';
-      node.style.top = (w.y * 100) + '%';
+      node.style.top = 'max(30px, ' + (w.y * 100) + '%)';
     }
   }
 

@@ -48,3 +48,10 @@ export function wallBlocksSight(stage, floor, eye, target, doors = []) {
     return Math.min(ya, yb) <= w.h && Math.max(ya, yb) >= 0;
   });
 }
+
+/** Normalized screen position; reject points behind the camera or off-screen. */
+export function warningScreenPoint(ndc, cameraZ) {
+  if (!(cameraZ < 0) || ![ndc.x, ndc.y, ndc.z].every(Number.isFinite) ||
+      ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 0.99 || Math.abs(ndc.y) > 0.99) return null;
+  return { x: Math.min(0.97, Math.max(0.03,(ndc.x+1)/2)), y: Math.min(0.96,Math.max(0.04,(1-ndc.y)/2)) };
+}
