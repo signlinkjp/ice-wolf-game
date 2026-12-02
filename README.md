@@ -1,4 +1,4 @@
-# ICE WOLF — Three.js edition (v1.2.0 / Build 39 + 操作・ビジュアル刷新)
+# ICE WOLF — Three.js edition (v1.2.0 / Build 40 + 操作・ビジュアル刷新)
 
 氷の上で遊ぶ人狼ゲーム。
 マスター鬼はずっと鬼で、触れるだけで人間を凍らせます。人狼鬼は5秒だけ変身して凍らせ、
@@ -6,6 +6,7 @@
 
 このリポジトリは **v1.2.0 (Build 35) で GDevelop から Three.js に作り直し、Build 36 で音声・日本語起動・通知分離とステージの視認性、Build 37 で6ステージの2階形状と凍結カメラ・キャラ造形、Build 38 で1F/2Fの別フロア化・広大化・マスター鬼の常時鬼・接触凍結・オープニング・カメラ・スイッチ表記・教室閉じ込めを直したもの** です。
 そのうえで今回、**ルール・通信・ステージ構成はそのままに、Roblox 級の三人称カメラ・操作・明るいブロック調の見た目へ刷新**しました（`docs/v120-look-pass.md`。この刷新は Build 39 として TestFlight に配信）。
+Build 40 は、Build 39 を実機で触って出た**遊びづらさの修正**（ホール拡張・開始位置の分散・引きカメラ・脱出の明示操作・フロア全体図・鬼の警告）を載せたビルドです。
 ゲーム本体は `src/` の素の ES モジュール + `vendor/three.module.js`（r160）。
 ビルドはファイルを `www/` に集めるだけで、バンドラも外部 CDN も使いません。
 iOS シェル（`ios/`）・Bundle ID `jp.signlink.IceWolf`・課金 `jp.signlink.IceWolf.pro`・
@@ -27,13 +28,13 @@ src/
   render/            Three.js（ステージ・キャラ・エフェクト・カメラ・スタッド/ブロック調の生成テクスチャ）
 ```
 
-## 次期修正候補（Build 39 基点・未配布）
+## Build 40 の変更点（操作・視認性の実機フィードバック反映）
 
 - 6ステージの各ホールを52×52mへ拡張。開始位置を両フロアへ分散し、同一フロアの初期距離は8m以上、開始3秒は接触凍結なし。
 - キャラクター縮小・広角の引きカメラ。ジャンプ操作廃止。救助／スイッチ／脱出操作を右下に集約。人間プレイヤーは開いたゲートで脱出操作、CPUは従来通り自動脱出。
 - 右上は現在のフロア全体の固定平面図（壁・階段・ワープ・スイッチ・ゲート・凍結仲間・自分の位置とカメラ方向）。鬼の位置は地図に出さない。
 - 人間プレイヤーのカメラに映った活動中の鬼姿のみ、頭上に小さな赤い‼を表示。壁・閉じた扉・画面外・別フロア・人間姿は対象外。
-- 下記のBuild 39検証結果は変更前のもの。今回の候補は回帰検証・実機確認が必要。
+- 3秒の開始保護中は接触凍結しない（それ以降は従来どおり触れた瞬間に凍結）。
 
 ## コマンド
 
@@ -85,16 +86,16 @@ npm run ios:build    # 署名して IPA（--upload で TestFlight）
 - **オンライン**：合言葉6文字のルーム、ホスト権威（入力10Hz・スナップショット5Hz）、
   8種のスタンプは相手の言語で表示、ホスト退出時の引き継ぎ。
 
-## 検証（Build 39 + 操作・ビジュアル刷新で実行済み）
+## 検証（Build 40 で実行済み）
 
 | 検証 | 結果 |
 | --- | --- |
-| `npm test` | **141 pass / 0 fail** |
-| `npm run build` | `www/`（16モジュール・63ファイル・Build 39） |
-| `python3 scripts/ios/verify-ios-project.py --build-dir www` | **ALL CHECKS PASSED**（1.2.0 / 39・12言語の CFBundleLocalizations を含む） |
+| `npm test` | **157 pass / 0 fail** |
+| `npm run build` | `www/`（17モジュール・64ファイル・Build 40） |
+| `python3 scripts/ios/verify-ios-project.py --build-dir www` | **ALL CHECKS PASSED**（1.2.0 / 40・12言語の CFBundleLocalizations を含む） |
 | `npm run test:e2e`（実際の `www/` を Chromium で起動、日本語端末プロファイル） | **131/131 checks** |
 | 6ステージの到達性（ユニット） | 全スイッチ・ゲート・階段・ワープへ歩いて到達可能 |
-| 6ステージの2ホール（ユニット） | 重ならない2つの48×40m・両フロアのスイッチ・20秒CPU試合で場外なし |
+| 6ステージの2ホール（ユニット） | 重ならない2つの52×52m・両フロアのスイッチ・20秒CPU試合で場外なし |
 | 階段・ワープ（ユニット） | 階段でフロア移動／ワープは同じフロア内／階段とワープは12m以上離す |
 | `node tools/audit-stages.mjs` | all stages OK（開発用の一括監査） |
 
@@ -112,7 +113,8 @@ App Store Connect API キーでの自動署名・ビルド番号は pbxproj か�
 
 手順の詳細は `docs/v120-build35-threejs.md`、Build 36 の変更点は `docs/v120-build36-changes.md`、
 Build 37 は `docs/v120-build37-changes.md`、Build 38 は `docs/v120-build38-changes.md`、
-オンラインの設定は `docs/v110-online-setup.md`。
+Build 39（見た目刷新）は `docs/v120-look-pass.md`、Build 40（実機フィードバック反映）は
+`docs/v120-build40-changes.md`、オンラインの設定は `docs/v110-online-setup.md`。
 
 ## 旧版（GDevelop）
 

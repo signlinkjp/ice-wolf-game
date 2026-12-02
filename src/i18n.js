@@ -213,7 +213,7 @@ const T = {
   'action.wolf': ['人狼', 'WOLF', '人狼', '人狼', '늑대', 'LOBO', 'LOUP', 'WOLF', 'LOBO', 'LUPO', 'भेड़िया', 'SERIGALA'],
   'action.transform': ['変身', 'SHIFT', '变身', '變身', '변신', 'CAMBIAR', 'CHANGER', 'WANDELN', 'MUDAR', 'CAMBIA', 'बदलो', 'UBAH'],
   'action.infect': ['指名', 'MARK', '指定', '指定', '지목', 'MARCAR', 'MARQUER', 'MARKIEREN', 'MARCAR', 'SEGNA', 'चुनो', 'TANDAI'],
-  /* Build 39: the reach prompt and the hop button. */
+  /* Build 40: the reach prompt (rescue / switch / escape) in the lower right. */
   'action.escape': ['脱出', 'ESCAPE', '逃脱', '逃脫', '탈출', 'ESCAPAR', 'FUIR', 'FLUCHT', 'FUGIR', 'FUGGI', 'भागें', 'KABUR'],
   'prompt.escape': ['押して脱出', 'Tap to escape', '点击逃脱', '點擊逃脫', '눌러 탈출', 'Pulsa para escapar', 'Appuyer pour fuir', 'Tippen zum Fliehen', 'Toque para fugir', 'Tocca per fuggire', 'भागने के लिए दबाएँ', 'Ketuk untuk kabur'],
   'prompt.rescue': ['長押しで救助', 'Hold to rescue', '长按救助', '長按救助', '길게 눌러 구출', 'Mantén para rescatar', 'Maintenir pour secourir', 'Halten zum Retten', 'Segure para resgatar', 'Tieni per salvare', 'बचाने के लिए दबाएँ', 'Tahan untuk selamatkan'],
