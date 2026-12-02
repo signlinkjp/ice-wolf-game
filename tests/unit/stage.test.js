@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STAGES } from '../helpers.mjs';
+import { ACTOR } from '../../src/config.js';
 import {
   isWalkable,
   buildNav,
@@ -207,7 +208,9 @@ for (const stage of STAGES) {
         for (const a of match.actors) {
           if (a.state !== 'active') continue;
           assert.equal(
-            isWalkable(stage, a.floor, a.x, a.z, 0.4),
+            // The body's own radius: resolveMove keeps the circle exactly this
+            // far from every wall, so any looser check would flag a 1 cm touch.
+            isWalkable(stage, a.floor, a.x, a.z, ACTOR.radius),
             true,
             `seed ${seed}: seat ${a.seat} left the ice at ${a.x.toFixed(1)},${a.z.toFixed(1)} f${a.floor}`,
           );
