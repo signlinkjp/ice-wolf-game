@@ -130,7 +130,6 @@ class App {
       onMenu: () => this.toMenu(),
       onRestart: () => this.startMatch(false),
       onHold: (key, on) => this.setHold(key, on),
-      onJump: () => this.jump(),
       onWolf: () => this.tapWolf(),
       onInfect: () => this.tapInfect(),
       onCamera: () => this.toggleCamera(),
@@ -521,7 +520,6 @@ class App {
       }
       if (e.key === 'q') this.view.orbit(22, 0);
       if (e.key === 'e') this.view.orbit(-22, 0);
-      if (e.key === ' ') this.jump();
     });
     window.addEventListener('keyup', (e) => {
       if (!keyMap[e.key]) return;
@@ -545,17 +543,6 @@ class App {
     const mx = this.move.x;
     const my = this.move.y;
     return { mx: s * my + c * mx, mz: c * my - s * mx };
-  }
-
-  /** A cosmetic hop. It changes no rule and no collision, only the body. */
-  jump() {
-    if (this.phase !== 'play' || !this.match) return;
-    const p = this.match.actors[0];
-    if (p.state !== 'active' || p.out) return;
-    const view = this.view.actors.get(0);
-    if (!view) return;
-    view.jump();
-    audio.play('ui');
   }
 
   bindLifecycle() {
@@ -690,7 +677,9 @@ class App {
       const nearSwitch = this.match.switches.some(
         (s) => !s.active && s.floor === p.floor && Math.hypot(s.x - p.x, s.z - p.z) <= 1.9,
       );
-      if (nearFrozen) input.rescue = true;
+      const nearGate = p.role === 'human' && this.match.gates.some(g => g.open && g.floor === p.floor && Math.hypot(g.x - p.x, g.z - p.z) <= 1.8);
+      if (nearGate) input.escape = true;
+      else if (nearFrozen) input.rescue = true;
       else if (nearSwitch) input.useSwitch = true;
       else input.rescue = true;
     }

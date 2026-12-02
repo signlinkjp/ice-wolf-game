@@ -560,8 +560,8 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
    it, and nothing else. */
 .action-cluster {
   position: absolute;
-  right: calc(14px + var(--safe-r));
-  bottom: calc(14px + var(--safe-b));
+  right: calc(116px * var(--s) + var(--safe-r));
+  bottom: calc(10px + var(--safe-b));
   display: flex;
   flex-direction: row-reverse;
   align-items: flex-end;
@@ -570,25 +570,6 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 }
 .action-side { display: flex; flex-direction: column; gap: calc(7px * var(--s)); align-items: flex-end; }
 
-.jump-btn {
-  position: relative;
-  width: calc(88px * var(--s));
-  height: calc(88px * var(--s));
-  border-radius: 50%;
-  background: radial-gradient(circle at 44% 30%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.18) 58%, rgba(150, 220, 250, 0.28));
-  border: 2.5px solid rgba(255, 255, 255, 0.82);
-  box-shadow: 0 8px 20px rgba(10, 50, 78, 0.26), inset 0 2px 0 rgba(255, 255, 255, 0.5);
-  color: #ffffff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.1em;
-  text-shadow: 0 1px 3px rgba(4, 30, 50, 0.55);
-}
-.jump-btn:active { transform: scale(0.94); filter: brightness(1.1); }
-.jump-arrow { font-size: calc(26px * var(--s)); line-height: 1; opacity: 0.95; }
-.jump-label { font-size: calc(9.5px * var(--s)); font-weight: 900; letter-spacing: 0.1em; opacity: 0.9; }
 
 .action {
   position: relative;
@@ -636,9 +617,8 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 /* The contextual action: only in reach of a switch or a frozen teammate. */
 .prompt {
   position: absolute;
-  left: 50%;
-  bottom: calc(56px + var(--safe-b));
-  transform: translateX(-50%);
+  right: calc(4px + var(--safe-r));
+  bottom: calc(4px + var(--safe-b));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -646,7 +626,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   pointer-events: none;
   animation: promptIn 0.18s ease both;
 }
-@keyframes promptIn { from { opacity: 0; transform: translateX(-50%) translateY(8px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+@keyframes promptIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .prompt-text {
   padding: calc(2px * var(--s)) calc(10px * var(--s));
   border-radius: 999px;
@@ -654,7 +634,9 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   color: #ffffff;
   font-size: calc(11px * var(--s));
   font-weight: 800;
-  white-space: nowrap;
+  white-space: normal;
+  max-width: calc(110px * var(--s));
+  text-align: center;
   text-shadow: 0 1px 3px rgba(4, 20, 36, 0.6);
 }
 .big-action {
@@ -1239,7 +1221,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   .hud-top-actions { gap: calc(3px * var(--s)); }
   .hud-btn { min-width: calc(36px * var(--s)); padding: 0 calc(6px * var(--s)); }
   .action-cluster { transform: scale(0.92); transform-origin: bottom right; }
-  .prompt { bottom: calc(96px + var(--safe-b)); }
+  .prompt { bottom: calc(4px + var(--safe-b)); }
   .hint { font-size: calc(9px * var(--s)); max-width: 52vw; bottom: calc(6px + var(--safe-b)); }
 }
 

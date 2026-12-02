@@ -2,7 +2,7 @@
  * The six stages.
  *
  * Build 38: the floors are separate halls. Each stage declares two halls of its
- * own (48 x 40 m each, west = 1F, east = 2F) with a void between them, and
+ * own (52 x 52 m each, west = 1F, east = 2F) with a void between them, and
  * every objective is placed in one of them:
  *
  *   classic   an open rink on both floors, a few pillars and a centre block
@@ -24,7 +24,7 @@ import { rectOf, snapFloor, openSpotFor, floorCenter } from '../core/geometry.js
 const W = (x, z, w, d, kind = 'wall') => rectOf(x, z, w, d, { kind });
 const D = (x, z, w, d) => rectOf(x, z, w, d);
 
-/** The two halls are 48 x 40, centred on x = -28 (1F) and x = 28 (2F). */
+/** The two halls are 52 x 52, centred on x = -28 (1F) and x = 28 (2F). */
 export const HALL_CENTRE = { 1: -28, 2: 28 };
 const hx = (floor, u) => HALL_CENTRE[floor] + u;
 
@@ -34,8 +34,8 @@ const HW = (floor, u, z, w, d) => W(hx(floor, u), z, w, d);
 /** A point authored in hall-local u. */
 const HP = (floor, u, z) => ({ x: hx(floor, u), z });
 
-/** The hall footprint: one wide 48 x 40 rectangle per floor. */
-const HALL_RECT = (floor) => [{ x: HALL_CENTRE[floor], z: 0, w: 48, d: 40 }];
+/** The hall footprint: one wide 52 x 52 rectangle per floor. */
+const HALL_RECT = (floor) => [{ x: HALL_CENTRE[floor], z: 0, w: 52, d: 52 }];
 
 /**
  * A stair pair: one mouth per floor. Stepping on a mouth carries the player to

@@ -50,8 +50,6 @@ export class UI {
       infectBtn: $('infectBtn'),
       infectLabel: $('infectLabel'),
       stampBtn: $('stampBtn'),
-      jumpBtn: $('jumpBtn'),
-      jumpLabel: $('jumpLabel'),
       actionPrompt: $('actionPrompt'),
       actionIcon: $('actionIcon'),
       promptText: $('promptText'),
@@ -145,7 +143,6 @@ export class UI {
     hold('actionBtn', 'action');
     click('wolfBtn', () => this.h.onWolf());
     click('infectBtn', () => this.h.onInfect());
-    click('jumpBtn', () => this.h.onJump());
 
     this.el.sheet.addEventListener('click', (e) => {
       if (e.target === this.el.sheet) this.closeSheet();
@@ -180,7 +177,6 @@ export class UI {
     set('roleKey', 'hud.role');
     set('actionLabel', this.actionLabelKey);
     set('actionIcon', this.actionIcon);
-    set('jumpLabel', 'action.jump');
     set('wolfLabel', 'action.wolf');
     set('infectLabel', 'action.infect');
     set('briefStart', 'brief.ready');
@@ -831,7 +827,10 @@ export class UI {
     const near = this.nearAction(match);
     this.el.actionPrompt.classList.toggle('hidden', !near);
     if (near) {
-      if (near.kind === 'switch') {
+      if (near.kind === 'escape') {
+        this.setAction('action.escape', '↗');
+        this.el.promptText.textContent = t('prompt.escape');
+      } else if (near.kind === 'switch') {
         this.setAction('sign.switch', '⚡');
         this.el.promptText.textContent = t('prompt.switch');
       } else {
@@ -847,6 +846,7 @@ export class UI {
   nearAction(match) {
     const p = match.actors[0];
     if (!p || p.state !== 'active' || p.out) return null;
+    if (p.role === 'human' && match.gates.some(g => g.open && g.floor === p.floor && Math.hypot(g.x - p.x, g.z - p.z) <= 1.8)) return { kind: 'escape' };
     let best = null;
     if (p.role === 'human') {
       for (const a of match.actors) {

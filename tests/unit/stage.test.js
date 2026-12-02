@@ -145,8 +145,8 @@ for (const stage of STAGES) {
     const b2 = floorBounds(stage, 2);
     assert.ok(b1.x1 <= b2.x0, 'the halls must not overlap: 2F is not stacked on 1F');
     for (const b of [b1, b2]) {
-      assert.ok(b.x1 - b.x0 >= 44, `hall is only ${b.x1 - b.x0} m wide`);
-      assert.ok(b.z1 - b.z0 >= 36, `hall is only ${b.z1 - b.z0} m deep`);
+      assert.ok(b.x1 - b.x0 >= 52, `hall is only ${b.x1 - b.x0} m wide`);
+      assert.ok(b.z1 - b.z0 >= 52, `hall is only ${b.z1 - b.z0} m deep`);
     }
     let cells = 0;
     for (let x = -55; x < 55; x += 1) {

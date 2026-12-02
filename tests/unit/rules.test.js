@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STAGE_BY_ID } from '../../src/data/stages.js';
-import { ARENA, RESCUE, SWITCH, WOLF } from '../../src/config.js';
+import { ARENA, MATCH, RESCUE, SWITCH, WOLF } from '../../src/config.js';
 import {
   assignRoles,
   beginRescue,
@@ -94,7 +94,7 @@ test('switches: 3/5/7/10 with 3 or 5 correct, on both floors', () => {
   }
 });
 
-test('the master wolf freezes a human by touch alone, from the first frame', () => {
+test('the master wolf freezes by touch after kickoff protection', () => {
   const match = matchOf();
   const wolf = seat(match, 'firstWolf');
   const human = seat(match, 'human');
@@ -102,7 +102,9 @@ test('the master wolf freezes a human by touch alone, from the first frame', () 
   human.x = wolf.x + 0.6;
   human.z = wolf.z;
   human.floor = wolf.floor;
-  // No button, no Wolf Mode, no cooldown: contact is enough (Build 38).
+  stepMatch(match, 1 / 60, {});
+  assert.equal(human.state, 'active');
+  match.elapsed = MATCH.freezeGraceSeconds;
   stepMatch(match, 1 / 60, {});
   assert.equal(human.state, 'frozen');
   assert.equal(wolf.wolfTimer, 0, 'the master wolf needs no mode timer');
@@ -139,6 +141,7 @@ test('a werewolf in human form cannot freeze, and a human cannot freeze a werewo
   assert.equal(human.state, 'active', 'a human-form werewolf has no freezing touch');
   assert.equal(were.form, 'human');
   // Transforming is the same five-second window, and then the touch freezes.
+  match.elapsed = MATCH.freezeGraceSeconds;
   stepMatch(match, 1 / 60, { [were.seat]: { wolf: true } });
   assert.equal(were.form, 'wolf');
   stepMatch(match, 1 / 60, {});
@@ -253,8 +256,8 @@ test('every correct switch opens exactly one of the three gates', () => {
   assert.equal(match.gateOpened, first, 'a second call changes nothing');
 });
 
-test('a human at an opened gate wins for the humans', () => {
-  const match = matchOf();
+test('a human at an opened gate presses escape to win', () => {
+  const match = matchOf({role: 'human'});
   openGate(match);
   const gate = match.gates.find((g) => g.open);
   const human = match.actors.find((a) => a.role === 'human');
@@ -262,6 +265,8 @@ test('a human at an opened gate wins for the humans', () => {
   human.z = gate.z;
   human.floor = gate.floor;
   stepMatch(match, 1 / 60, {});
+  assert.notEqual(match.phase, 'result');
+  stepMatch(match, 1 / 60, { [human.seat]: { escape: true } });
   assert.equal(match.phase, 'result');
   assert.equal(match.win, 'human');
   assert.equal(match.winBy, 'gate');
@@ -467,3 +472,18 @@ test('both halls are flat, and the world holds the two of them side by side', ()
   assert.equal(ARENA.outerH > ARENA.wallH, true, 'outer walls are the tall ones');
   assert.ok(ARENA.maxX - ARENA.minX > 100, 'two 48 m halls and the gap between them');
 });
+
+for (const stage of Object.values(STAGE_BY_ID)) {
+  test(stage.id + ': every kickoff is separated, balanced and walkable', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      for (const players of [4, 7, 10]) {
+        const m = createMatch(stage, {...baseSettings, players, wolves: 2}, {seed});
+        assert.ok(Math.abs(m.actors.filter(a=>a.floor===1).length - m.actors.filter(a=>a.floor===2).length) <= 1);
+        for (const a of m.actors) {
+          assert.ok(isWalkable(stage, a.floor, a.x, a.z));
+          for (const b of m.actors) if (a.seat !== b.seat && a.floor === b.floor) assert.ok(Math.hypot(a.x-b.x,a.z-b.z) >= 8);
+        }
+      }
+    }
+  });
+}

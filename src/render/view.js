@@ -173,7 +173,7 @@ export class View {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // A wide lens is what makes the hall read as a place instead of a corridor.
-    this.camera.fov = w / h < 1 ? 70 : 64;
+    this.camera.fov = w / h < 1 ? 76 : 72;
     this.camera.updateProjectionMatrix();
   }
 

@@ -78,7 +78,7 @@ export class ActorView {
     const costume = COSTUMES[stage.id] || COSTUMES.classic;
     this.costume = costume;
     this.group = new THREE.Group();
-    this.group.scale.setScalar(1.02);
+    this.group.scale.setScalar(0.66);
     this.body = new THREE.Group();
     this.group.add(this.body);
 

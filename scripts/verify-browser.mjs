@@ -401,6 +401,7 @@ const masterSetup = await page.evaluate(async () => {
   app.ui.hideBrief();
   app.ui.showCountdown(0);
   const m = app.match;
+  m.elapsed = 3;
   const p = m.actors[0];
   p.role = 'firstWolf';
   p.form = 'wolf';
@@ -503,21 +504,8 @@ const after = await page.evaluate(() => { const p = window.iceWolf.match.actors[
 check('fixed stick moves the player', Math.hypot(after.x - before.x, after.z - before.z) > 0.9, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
 
 const posA = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
-// Build 39: with nothing in reach the contextual action is not on screen at
-// all; the permanent button is the jump.
 check('no contextual action is shown when nothing is in reach', await page.locator('#actionPrompt').isHidden());
-const jumpBox = await page.locator('#jumpBtn').boundingBox();
-await page.mouse.move(jumpBox.x + jumpBox.width / 2, jumpBox.y + jumpBox.height / 2);
-await page.mouse.down();
-await wait(120);
-await page.mouse.up();
-await wait(250);
-const posB = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
-check('buttons never swallow movement', Math.hypot(posB.x - posA.x, posB.z - posA.z) < 0.6, `${JSON.stringify(posA)} -> ${JSON.stringify(posB)}`);
-check('the jump button starts a cosmetic hop', await page.evaluate(() => {
-  const v = window.iceWolf.view.actors.get(0);
-  return v.hopT >= 0 || v.body.position.y > 0.02;
-}));
+check('jump button has been removed', await page.locator('#jumpBtn').count() === 0);
 
 // Rescue.
 await calmScene();
@@ -541,6 +529,7 @@ await page.waitForFunction(() => !document.getElementById('actionPrompt').classL
 const promptNear = await page.evaluate(() => document.getElementById('actionLabel').textContent);
 check('the rescue prompt appears only next to a frozen teammate', promptNear.length > 0, promptNear);
 const ab = await page.locator('#actionBtn').boundingBox();
+check('rescue action is in the lower right', ab && ab.x > 0.65 * (await page.evaluate(() => innerWidth)) && ab.y > 0.55 * (await page.evaluate(() => innerHeight)), JSON.stringify(ab));
 await page.mouse.move(ab.x + ab.width / 2, ab.y + ab.height / 2);
 await page.mouse.down();
 await wait(150);
@@ -672,7 +661,7 @@ const occlusion = await page.evaluate(async () => {
   // the boom must pull in instead of slicing through the wall.
   p.floor = 1;
   p.state = 'active';
-  p.x = -30; p.z = 19.0;
+  p.x = -30; p.z = 25.0;
   p.yaw = 0;
   app.view.resetMatchCamera(p, 0, 0.24, 6.4);
   app.view.camYaw = 0; // camera due south, on the wall's line
@@ -685,7 +674,7 @@ const occlusion = await page.evaluate(async () => {
     occluders: app.view.stageView.occluders.length,
   };
 });
-check('a wall behind the player shortens the camera boom', occlusion.dist < 5.0 && occlusion.camZ < 20.0, JSON.stringify(occlusion));
+check('a wall behind the player shortens the camera boom', occlusion.dist < 5.0 && occlusion.camZ < 26.0, JSON.stringify(occlusion));
 check('tall walls are registered as camera occluders', occlusion.occluders >= 5, String(occlusion.occluders));
 
 console.log('\n== 8. school: the classroom door really closes ==');

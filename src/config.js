@@ -6,7 +6,7 @@
  * the tests and the HUD all read the same constant.
  *
  * Units are metres and seconds. The old pixel arena was 1400 x 1400 with a
- * 260 px/s walk; the world is now two 48 x 40 m halls and the walk is 5.2 m/s,
+ * 260 px/s walk; the world is now two 52 x 52 m halls and the walk is 5.2 m/s,
  * which keeps the same "about three seconds to cross a room" feel on a phone.
  */
 
@@ -20,7 +20,7 @@ export const APP = {
 
 /**
  * The world frame. Build 38 stops stacking 2F on top of 1F: the two floors are
- * two independent halls, side by side, each one 48 x 40 m, with a void (and a
+ * two independent halls, side by side, each one 52 x 52 m, with a void (and a
  * tall ice ridge) between them. The camera follows the player's hall, and
  * nothing of the other floor is ever laid over the one being played.
  *
@@ -30,12 +30,12 @@ export const APP = {
 export const ARENA = {
   minX: -56,
   maxX: 56,
-  minZ: -22,
-  maxZ: 22,
+  minZ: -28,
+  maxZ: 28,
   /** The gap between the two halls, centred on x = 0. */
-  wingGap: 8,
+  wingGap: 4,
   /** Inner walls and obstacles stay below a character's eyeline (Build 38). */
-  wallH: 1.25,
+  wallH: 0.9,
   /** The hall's outer wall: tall enough to read, faded by the camera when it
    *  comes between the camera and the player (DOROKEI-style occlusion). */
   outerH: 3.6,
@@ -64,15 +64,15 @@ export const FROZEN_CAM = {
  */
 export const CAMERA = {
   /** Distance from the player's chest to the camera. */
-  distance: 6.4,
+  distance: 13,
   /** Closest the camera may be pushed by a wall. */
   minDistance: 1.9,
   /** Elevation of the camera above the pivot, in radians. */
-  pitch: 0.24,
-  pitchMin: 0.02,
+  pitch: 0.64,
+  pitchMin: 0.28,
   pitchMax: 0.95,
   /** The pivot: where the camera looks, above the actor's feet. */
-  lookHeight: 1.38,
+  lookHeight: 0.85,
   /** Drag sensitivity, radians per CSS pixel. */
   orbitSensitivity: 0.0062,
   pitchSensitivity: 0.0042,
@@ -88,8 +88,8 @@ export const CAMERA = {
   /** Height of the point a collision ray is tested at, above the floor. */
   collisionHeight: 1.2,
   /** Overhead (frozen / top) view. */
-  topHeight: 17,
-  topBehind: 6.5,
+  topHeight: 25,
+  topBehind: 8,
   /** A tall prop between camera and player fades to this opacity. */
   occludedOpacity: 0.26,
   /** Within this distance of a tall prop the camera rises a little. */
@@ -109,9 +109,9 @@ export const CONTROLS = {
 
 /** Player / actor. */
 export const ACTOR = {
-  radius: 0.55,
+  radius: 0.38,
   speed: 5.2,
-  height: 1.75,
+  height: 1.15,
   turnLerp: 12,
   bob: 0.09,
 };
@@ -126,7 +126,7 @@ export const WOLF = {
    * for the master wolf always, for a werewolf while it is transformed. The
    * range is a hair over the old one so a visible touch never fails to register.
    */
-  freezeRange: 1.3,
+  freezeRange: 0.95,
   /** The master wolf can turn one frozen human into wolf-role ice. */
   infectRange: 2.9,
   maxWolves: 3,
@@ -172,7 +172,7 @@ export const MATCH = {
   defaultSwitches: 5,
   defaultCorrect: 3,
   /** Match-clock window opening (seconds since kickoff). */
-  freezeGraceSeconds: 0.35,
+  freezeGraceSeconds: 3,
 };
 
 /** Stage gimmick rhythms (all read from the host's match clock). */

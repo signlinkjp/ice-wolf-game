@@ -29,6 +29,7 @@ import {
 } from '../config.js';
 import {
   floorY,
+  floorBounds,
   isWalkable,
   openSpotFor,
   pointInRect,
@@ -140,6 +141,39 @@ function actorName(i) {
   return i === 0 ? 'YOU' : String.fromCharCode(65 + i - 1);
 }
 
+/** Seeded, balanced spawn allocation. Prefer open ice well clear of other
+ * players and immediate interaction/teleport triggers. */
+function spreadSpawns(stage, count, rng) {
+  const pools = { 1: [], 2: [] };
+  for (const floor of [1, 2]) {
+    const b = floorBounds(stage, floor);
+    for (let x = b.x0 + 4; x <= b.x1 - 4; x += 4) {
+      for (let z = b.z0 + 4; z <= b.z1 - 4; z += 4) {
+        if (!isWalkable(stage, floor, x, z, ACTOR.radius + 0.4)) continue;
+        const triggers = [...stage.stairs, ...stage.warps, ...stage.pads, ...stage.gates, ...stage.switchSpots];
+        if (triggers.some(p => p.floor === floor && Math.hypot(p.x - x, p.z - z) < 3.2)) continue;
+        pools[floor].push({ x, z, floor });
+      }
+    }
+  }
+  const selected = [];
+  for (let i = 0; i < count; i += 1) {
+    const floor = i % 2 + 1;
+    const peers = selected.filter(p => p.floor === floor);
+    let best = null;
+    let score = -Infinity;
+    for (const p of pools[floor]) {
+      const d = peers.length ? Math.min(...peers.map(q => Math.hypot(p.x - q.x, p.z - q.z))) : 20;
+      if (d < 8) continue;
+      const value = d + rng() * 2;
+      if (value > score) { best = p; score = value; }
+    }
+    if (!best) throw new Error('No separated spawn on ' + stage.id + ' floor ' + floor);
+    selected.push(best);
+  }
+  return selected;
+}
+
 export function createMatch(stage, settings, opts = {}) {
   const seed = opts.seed ?? makeSeed();
   const rng = mulberry32(seed);
@@ -147,10 +181,10 @@ export function createMatch(stage, settings, opts = {}) {
   const wolves = wolfCountFor(settings);
   const prefs = assignRoles({ players, wolves, preference: settings.role || 'random', rng });
 
-  const spawns = [stage.playerSpawn, ...stage.spawns];
+  const spawns = spreadSpawns(stage, players, mulberry32(seed ^ 0x6a09e667));
   const actors = [];
   for (let i = 0; i < players; i += 1) {
-    const raw = openSpotFor(stage, spawns[i % spawns.length], ACTOR.radius);
+    const raw = spawns[i];
     const role = prefs[i].role;
     actors.push({
       id: i,
@@ -718,11 +752,11 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
     stepPads(match, actor);
     stepDoors(match, actor, gim);
 
-    if (tryEscape(match, actor)) return match;
+    if ((actor.isCPU || input.escape) && tryEscape(match, actor)) return match;
 
     // Freezing touch: a wolf in its wolf body freezes every human it touches,
     // at once, with no button and no window to miss (Build 38).
-    if (isWolfForm(actor)) {
+    if (isWolfForm(actor) && match.elapsed >= MATCH.freezeGraceSeconds) {
       for (const other of match.actors) {
         if (other.role !== 'human' || other.state !== 'active') continue;
         if (other.floor !== actor.floor) continue;

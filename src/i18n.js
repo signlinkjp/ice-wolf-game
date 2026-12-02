@@ -214,7 +214,8 @@ const T = {
   'action.transform': ['変身', 'SHIFT', '变身', '變身', '변신', 'CAMBIAR', 'CHANGER', 'WANDELN', 'MUDAR', 'CAMBIA', 'बदलो', 'UBAH'],
   'action.infect': ['指名', 'MARK', '指定', '指定', '지목', 'MARCAR', 'MARQUER', 'MARKIEREN', 'MARCAR', 'SEGNA', 'चुनो', 'TANDAI'],
   /* Build 39: the reach prompt and the hop button. */
-  'action.jump': ['ジャンプ', 'JUMP', '跳跃', '跳躍', '점프', 'SALTAR', 'SAUTER', 'SPRINGEN', 'PULAR', 'SALTA', 'कूदें', 'LOMPAT'],
+  'action.escape': ['脱出', 'ESCAPE', '逃脱', '逃脫', '탈출', 'ESCAPAR', 'FUIR', 'FLUCHT', 'FUGIR', 'FUGGI', 'भागें', 'KABUR'],
+  'prompt.escape': ['押して脱出', 'Tap to escape', '点击逃脱', '點擊逃脫', '눌러 탈출', 'Pulsa para escapar', 'Appuyer pour fuir', 'Tippen zum Fliehen', 'Toque para fugir', 'Tocca per fuggire', 'भागने के लिए दबाएँ', 'Ketuk untuk kabur'],
   'prompt.rescue': ['長押しで救助', 'Hold to rescue', '长按救助', '長按救助', '길게 눌러 구출', 'Mantén para rescatar', 'Maintenir pour secourir', 'Halten zum Retten', 'Segure para resgatar', 'Tieni per salvare', 'बचाने के लिए दबाएँ', 'Tahan untuk selamatkan'],
   'prompt.switch': ['長押しでスイッチ', 'Hold for the switch', '长按开启开关', '長按開啟開關', '길게 눌러 스위치', 'Mantén para el interruptor', 'Maintenir pour l’interrupteur', 'Halten für den Schalter', 'Segure para o interruptor', 'Tieni per l’interruttore', 'स्विच के लिए दबाएँ', 'Tahan untuk sakelar'],
   'action.exit': ['ゲームメニュー', 'GAME MENU', '游戏菜单', '遊戲選單', '게임 메뉴', 'MENÚ', 'MENU', 'SPIELMENÜ', 'MENU', 'MENU', 'गेम मेन्यू', 'MENU GAME'],
