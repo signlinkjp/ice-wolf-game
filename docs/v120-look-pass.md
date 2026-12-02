@@ -108,6 +108,6 @@ E2E に追加した確認：
 
 ## 7. 次にビルドするとき
 
-`src/config.js` の `APP.build` は 38 のままです（iOS プロジェクトの CFBundleVersion と
-揃えるため、ビルド時にまとめて上げる運用）。TestFlight を回すときは従来どおり
-`.github/workflows/ios-testflight.yml` を実行してください。
+`src/config.js` の `APP.build`・`CURRENT_PROJECT_VERSION`・`DEFAULT_BUILD_NUMBER` は
+**39** に揃えてあります（TestFlight Build 39）。配信は従来どおり
+`.github/workflows/ios-testflight.yml` を手動実行してください。

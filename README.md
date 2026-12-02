@@ -1,11 +1,11 @@
-# ICE WOLF — Three.js edition (v1.2.0 / Build 38 + 操作・ビジュアル刷新)
+# ICE WOLF — Three.js edition (v1.2.0 / Build 39 + 操作・ビジュアル刷新)
 
 氷の上で遊ぶ人狼ゲーム。
 マスター鬼はずっと鬼で、触れるだけで人間を凍らせます。人狼鬼は5秒だけ変身して凍らせ、
 人間は凍った仲間を救助し、スイッチでゲートを開けて脱出するか、時間まで生き残れば勝ちです。
 
 このリポジトリは **v1.2.0 (Build 35) で GDevelop から Three.js に作り直し、Build 36 で音声・日本語起動・通知分離とステージの視認性、Build 37 で6ステージの2階形状と凍結カメラ・キャラ造形、Build 38 で1F/2Fの別フロア化・広大化・マスター鬼の常時鬼・接触凍結・オープニング・カメラ・スイッチ表記・教室閉じ込めを直したもの** です。
-そのうえで今回、**ルール・通信・ステージ構成はそのままに、Roblox 級の三人称カメラ・操作・明るいブロック調の見た目へ刷新**しました（`docs/v120-look-pass.md`。ビルドはまとめて次回）。
+そのうえで今回、**ルール・通信・ステージ構成はそのままに、Roblox 級の三人称カメラ・操作・明るいブロック調の見た目へ刷新**しました（`docs/v120-look-pass.md`。この刷新は Build 39 として TestFlight に配信）。
 ゲーム本体は `src/` の素の ES モジュール + `vendor/three.module.js`（r160）。
 ビルドはファイルを `www/` に集めるだけで、バンドラも外部 CDN も使いません。
 iOS シェル（`ios/`）・Bundle ID `jp.signlink.IceWolf`・課金 `jp.signlink.IceWolf.pro`・
@@ -77,13 +77,13 @@ npm run ios:build    # 署名して IPA（--upload で TestFlight）
 - **オンライン**：合言葉6文字のルーム、ホスト権威（入力10Hz・スナップショット5Hz）、
   8種のスタンプは相手の言語で表示、ホスト退出時の引き継ぎ。
 
-## 検証（Build 38 + 操作・ビジュアル刷新で実行済み）
+## 検証（Build 39 + 操作・ビジュアル刷新で実行済み）
 
 | 検証 | 結果 |
 | --- | --- |
 | `npm test` | **141 pass / 0 fail** |
-| `npm run build` | `www/`（16モジュール・63ファイル・Build 38） |
-| `python3 scripts/ios/verify-ios-project.py --build-dir www` | **ALL CHECKS PASSED**（1.2.0 / 38・12言語の CFBundleLocalizations を含む） |
+| `npm run build` | `www/`（16モジュール・63ファイル・Build 39） |
+| `python3 scripts/ios/verify-ios-project.py --build-dir www` | **ALL CHECKS PASSED**（1.2.0 / 39・12言語の CFBundleLocalizations を含む） |
 | `npm run test:e2e`（実際の `www/` を Chromium で起動、日本語端末プロファイル） | **131/131 checks** |
 | 6ステージの到達性（ユニット） | 全スイッチ・ゲート・階段・ワープへ歩いて到達可能 |
 | 6ステージの2ホール（ユニット） | 重ならない2つの48×40m・両フロアのスイッチ・20秒CPU試合で場外なし |
@@ -98,10 +98,9 @@ npm run ios:build    # 署名して IPA（--upload で TestFlight）
 
 ## iOS ビルド
 
-このリポジトリの `.github/workflows/ios-testflight.yml` は **GDevelop 版のまま**です
-（オーナーが Safari で貼り替える権限境界のため、エージェントは触っていません）。
-Three.js 版は **`docs/ios-testflight-threejs.yml`** をそのままコピーして
-`.github/workflows/ios-testflight.yml` を上書きしてください。
+このリポジトリの `.github/workflows/ios-testflight.yml` は **Three.js 版**（`macos-26`・Xcode 26・
+App Store Connect API キーでの自動署名・ビルド番号は pbxproj から読む）です。
+同じ内容の控えが **`docs/ios-testflight-threejs.yml`** にあり、貼り替えが必要なときはそちらを使ってください。
 
 手順の詳細は `docs/v120-build35-threejs.md`、Build 36 の変更点は `docs/v120-build36-changes.md`、
 Build 37 は `docs/v120-build37-changes.md`、Build 38 は `docs/v120-build38-changes.md`、
