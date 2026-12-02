@@ -378,19 +378,30 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .hud-btn.exit { color: #b3213c; border-color: #ffd3da; background: rgba(255, 242, 244, 0.9); }
 .hud-btn:active { transform: scale(0.96); }
 
-/* The round map in the top-right corner: frozen teammates, live switches and
-   the gate, nothing that would give a wolf away. */
+/* Fixed floor plan, without enemy tracking. */
 .radar {
   position: absolute;
   top: calc(54px + var(--safe-t));
   right: calc(9px + var(--safe-r));
-  width: calc(86px * var(--s));
-  height: calc(86px * var(--s));
-  border-radius: 50%;
+  width: min(calc(116px * var(--s)), 29vw);
+  height: auto;
+  aspect-ratio: 10 / 11;
+  border-radius: 8px;
   background: rgba(8, 30, 50, 0.34);
   border: 2px solid rgba(255, 255, 255, 0.55);
   box-shadow: 0 5px 14px rgba(12, 58, 88, 0.24);
   backdrop-filter: blur(5px);
+}
+
+.wolf-warnings { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: -1; }
+.wolf-warning {
+  position: absolute; transform: translate(-50%, calc(-100% - 6px));
+  min-width: 20px; height: 22px; padding: 0 3px;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; background: #d8273c; border: 1.5px solid #fff;
+  border-radius: 7px; font-weight: 1000; font-size: 16px; line-height: 1;
+  text-shadow: 0 1px 2px #7e1221; box-shadow: 0 2px 6px #3b0c1b80;
+  pointer-events: none;
 }
 
 /* toast + hint */
@@ -1217,7 +1228,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
     padding: calc(0px * var(--s)) calc(12px * var(--s)) calc(2px * var(--s));
   }
   .hud-card.timer b { font-size: calc(24px * var(--s)); }
-  .radar { top: calc(60px + var(--safe-t) + calc(44px * var(--s))); width: calc(70px * var(--s)); height: calc(70px * var(--s)); }
+  .radar { top: calc(60px + var(--safe-t) + calc(44px * var(--s))); width: min(calc(100px * var(--s)), 28vw); height: auto; }
   .hud-top-actions { gap: calc(3px * var(--s)); }
   .hud-btn { min-width: calc(36px * var(--s)); padding: 0 calc(6px * var(--s)); }
   .action-cluster { transform: scale(0.92); transform-origin: bottom right; }

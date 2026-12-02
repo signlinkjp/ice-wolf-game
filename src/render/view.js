@@ -22,6 +22,7 @@ import { buildStage, decorateZones } from './stage3d.js';
 import { clearTextureCache } from './materials.js';
 import { ActorView } from './actors3d.js';
 import { Effects } from './effects.js';
+import { warningCandidates, wallBlocksSight } from '../core/hud-map.js';
 import { audio } from '../audio.js';
 
 /** A soft vertical sky gradient so the backdrop is not one flat colour. */
@@ -669,6 +670,52 @@ export class View {
     const lookK = 1 - Math.exp(-dt * (f.frozen ? 5 : 12));
     this.cameraLook.lerp(look, lookK);
     this.camera.lookAt(this.cameraLook);
+  }
+
+  /** Project only visibly transformed enemies. A camera ray must reach a
+   * body sample, not merely the point on the other side of a wall. */
+  visibleWolfWarnings(match) {
+    const candidates = warningCandidates(match);
+    if (!candidates.length || !this.stageView) return [];
+    const camera = this.camera;
+    camera.updateMatrixWorld(true);
+    const eye = camera.position;
+    const ray = this.warningRay || (this.warningRay = new THREE.Raycaster());
+    const p = match.actors[0];
+    const doors = this.stageView.shutters?.filter(s => s.solid.h > 0 && s.door.floor === p.floor).map(s => s.door) || [];
+    const props = this.stageView.warningProps || [];
+    const results = [];
+    for (const a of candidates) {
+      const av = this.actors.get(a.seat);
+      if (!av?.group.visible || !av.wolf.visible || !av.body.visible) continue;
+      const pos = av.group.position;
+      let visible = false;
+      let highest = null;
+      // Two body heights plus the head/ears; use rendered, interpolated location.
+      for (const h of [1.75, 1.2, 0.65]) {
+        const target = new THREE.Vector3(pos.x, pos.y + h * av.group.scale.y, pos.z);
+        const projected = target.clone().project(camera);
+        if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 0.99 || Math.abs(projected.y) > 0.99) continue;
+        if (wallBlocksSight(match.stage, p.floor, eye, target, doors)) continue;
+        const dir = target.clone().sub(eye);
+        const length = dir.length();
+        ray.set(eye, dir.normalize()); ray.near = 0.01; ray.far = Math.max(0.01, length - 0.04);
+        const blocked = ray.intersectObjects(props, true).some(hit => {
+          const obj = hit.object;
+          if (!obj.isMesh) return false;
+          for (let n = obj; n; n = n.parent) if (!n.visible) return false;
+          const mat = Array.isArray(obj.material) ? obj.material[hit.face?.materialIndex || 0] : obj.material;
+          return mat && mat.visible !== false && (!mat.transparent || mat.opacity >= 0.8);
+        });
+        if (blocked) continue;
+        visible = true;
+        if (!highest || projected.y > highest.y) highest = projected;
+      }
+      if (!visible) continue;
+      results.push({ seat: a.seat, x: Math.min(0.97, Math.max(0.03, (highest.x+1)/2)),
+        y: Math.min(0.96, Math.max(0.04, (1-highest.y)/2)) });
+    }
+    return results;
   }
 
   render(dt) {

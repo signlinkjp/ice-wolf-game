@@ -969,7 +969,9 @@ const look = await page.evaluate(() => {
 });
 check('the cast is built from blocky boxes', look.headType === 'BoxGeometry' && look.headH > 0.5, JSON.stringify(look));
 check('the name plate is drawn at the high-resolution tag size', look.tagW >= 512, String(look.tagW));
-check('the radar is drawn while playing', look.radarPainted > 400, String(look.radarPainted));
+check('the floor map is drawn while playing', look.radarPainted > 400, String(look.radarPainted));
+check('the floor map is rectangular', await page.locator('#radar').evaluate(el => el.width === 240 && el.height === 264 && getComputedStyle(el).borderRadius !== '50%'));
+check('wolf warning overlay does not intercept touch', await page.locator('#wolfWarnings').evaluate(el => getComputedStyle(el).pointerEvents === 'none'));
 check('the HUD is pushed to the edges (role left, clock centred)', look.roleLeft < 30 && Math.abs(look.timerCenter - look.width / 2) < 40, JSON.stringify(look));
 await shot('look-pass-hud');
 

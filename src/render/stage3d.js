@@ -1651,6 +1651,7 @@ export function buildStage(stage) {
     weather: weather.points,
     switchMeshes,
     gateMeshes,
+    warningProps: [...props, ...gateMeshes.map(g => g.group)],
     shutters,
     decals,
     gravityRings,

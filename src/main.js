@@ -746,6 +746,7 @@ class App {
       this.view.lastGim = null;
     }
     this.view.render(dt);
+    this.ui.updateWolfWarnings(this.phase === 'play' ? this.view.visibleWolfWarnings(this.match) : []);
     requestAnimationFrame((n) => this.frame(n));
   }
 

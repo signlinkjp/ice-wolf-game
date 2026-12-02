@@ -9,6 +9,7 @@
 import { t, languageName, LANG_ORDER, STAMP_IDS, stampText } from './i18n.js';
 import { APP, MATCH, TEXT_SIZES } from './config.js';
 import { STAGES } from './data/stages.js';
+import { floorMapData } from './core/hud-map.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -54,6 +55,7 @@ export class UI {
       actionIcon: $('actionIcon'),
       promptText: $('promptText'),
       radar: $('radar'),
+      wolfWarnings: $('wolfWarnings'),
       stampBar: $('stampBar'),
       spectate: $('spectateBar'),
       specText: $('specText'),
@@ -839,7 +841,7 @@ export class UI {
       }
       this.el.actionPrompt.classList.toggle('ready', Boolean(player.rescueHold || player.switchHold));
     }
-    this.drawRadar(match, opts.camYaw);
+    this.drawFloorMap(match, opts.camYaw);
   }
 
   /** What the big action would do right here, or null when there is nothing. */
@@ -865,91 +867,81 @@ export class UI {
     return best;
   }
 
-  /**
-   * Build 39: a small round map, turned with the camera. It shows only what is
-   * already public on the ice — frozen teammates, live switches and the gate —
-   * never a role.
-   */
-  drawRadar(match, camYaw = 0) {
+  /** Fixed-orientation plan of the entire current floor. */
+  drawFloorMap(match, camYaw = 0) {
     const cv = this.el.radar;
-    if (!cv || !match) return;
+    const data = floorMapData(match);
+    if (!cv || !data) return;
     const now = performance.now();
-    if (now - (this.radarAt || 0) < 90) return;
+    const key = match.id + ':' + data.floor;
+    if (key === this.mapKey && now - (this.radarAt || 0) < 90) return;
+    this.mapKey = key;
     this.radarAt = now;
     const ctx = cv.getContext('2d');
-    const S = cv.width;
-    const c = S / 2;
-    const R = c - 7;
-    ctx.clearRect(0, 0, S, S);
-    const p = match.actors[0];
-    if (!p) return;
-    // Rings and a forward wedge.
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 2;
-    for (const k of [0.45, 0.72, 1]) {
-      ctx.beginPath();
-      ctx.arc(c, c, R * k, 0, Math.PI * 2);
-      ctx.stroke();
+    const W = cv.width, H = cv.height, b = data.bounds;
+    const k = Math.min((W - 20) / (b.x1 - b.x0), (H - 42) / (b.z1 - b.z0));
+    const ox = (W - (b.x1 - b.x0) * k) / 2;
+    const oz = 31 + (H - 42 - (b.z1 - b.z0) * k) / 2;
+    const x = v => ox + (v - b.x0) * k;
+    const z = v => oz + (v - b.z0) * k;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#132d43';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#e6f7ff';
+    ctx.fillRect(ox, oz, (b.x1-b.x0)*k, (b.z1-b.z0)*k);
+    ctx.strokeStyle = '#c4e1ef';
+    ctx.lineWidth = 1;
+    for (let v = b.x0 + 4; v < b.x1; v += 4) {
+      ctx.beginPath(); ctx.moveTo(x(v), oz); ctx.lineTo(x(v), z(b.z1)); ctx.stroke();
     }
-    ctx.beginPath();
-    ctx.moveTo(c, c - R);
-    ctx.lineTo(c - 9, c - R + 16);
-    ctx.lineTo(c + 9, c - R + 16);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.fill();
+    for (let v = b.z0 + 4; v < b.z1; v += 4) {
+      ctx.beginPath(); ctx.moveTo(ox, z(v)); ctx.lineTo(x(b.x1), z(v)); ctx.stroke();
+    }
+    for (const w of data.walls.concat(data.doors)) {
+      ctx.fillStyle = data.doors.includes(w) ? '#bd5969' : '#38566e';
+      const ww = Math.max(2, w.w*k), dd = Math.max(2,w.d*k);
+      ctx.fillRect(x(w.x)-ww/2, z(w.z)-dd/2, ww, dd);
+    }
+    ctx.font = 'bold 19px system-ui,sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(data.floor + 'F', 12, 16);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#aecfe2'; ctx.fillText('N ↑', W-12, 16);
+    ctx.textAlign = 'left';
+    const colors = { stair:'#5273d6', warp:'#a56be1', switch:'#ffc13b', gateOpen:'#10b76c', gateClosed:'#ce5356', frozen:'#1bb9e7' };
+    for (const m of data.markers) {
+      const px = x(m.x), py = z(m.z);
+      ctx.fillStyle = colors[m.kind];
+      ctx.strokeStyle = '#25465e'; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (m.kind === 'stair' || m.kind.startsWith('gate')) ctx.rect(px-4.5,py-4.5,9,9);
+      else if (m.kind === 'switch') {ctx.moveTo(px,py-6);ctx.lineTo(px+5,py);ctx.lineTo(px,py+6);ctx.lineTo(px-5,py);ctx.closePath();}
+      else ctx.arc(px,py,5,0,Math.PI*2);
+      ctx.fill(); ctx.stroke();
+    }
+    // User position moves across the plan; camera heading rotates the arrow.
+    ctx.save(); ctx.translate(x(data.player.x), z(data.player.z)); ctx.rotate(-camYaw);
+    ctx.beginPath(); ctx.moveTo(0,-10);ctx.lineTo(7,7);ctx.lineTo(0,4);ctx.lineTo(-7,7);ctx.closePath();
+    ctx.fillStyle='#fff';ctx.strokeStyle='#075c91';ctx.lineWidth=3;ctx.fill();ctx.stroke();ctx.restore();
+  }
 
-    const s = Math.sin(camYaw);
-    const co = Math.cos(camYaw);
-    const range = 30;
-    const plot = (wx, wz, color, radius, glow = false) => {
-      const dx = wx - p.x;
-      const dz = wz - p.z;
-      const rx = co * dx - s * dz;
-      const ry = s * dx + co * dz;
-      const d = Math.hypot(rx, ry);
-      if (d > range) return;
-      const k = Math.min(1, d / range) * (R - 10);
-      const px = c + (rx / (d || 1)) * k;
-      const py = c + (ry / (d || 1)) * k;
-      ctx.beginPath();
-      ctx.arc(px, py, radius, 0, Math.PI * 2);
-      if (glow) {
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 8;
+  updateWolfWarnings(warnings = []) {
+    const layer = this.el.wolfWarnings;
+    if (!layer) return;
+    const live = new Set(warnings.map(w => String(w.seat)));
+    for (const node of Array.from(layer.children)) if (!live.has(node.dataset.seat)) node.remove();
+    for (const w of warnings) {
+      let node = Array.from(layer.children).find(n => n.dataset.seat === String(w.seat));
+      if (!node) {
+        node = document.createElement('span');
+        node.className = 'wolf-warning';
+        node.dataset.seat = String(w.seat);
+        node.textContent = '‼';
+        layer.append(node);
       }
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    };
-    for (const a of match.actors) {
-      if (a.seat === 0 || a.state !== 'frozen') continue;
-      if (a.floor !== p.floor) continue;
-      plot(a.frozenX ?? a.x, a.frozenZ ?? a.z, '#7fe8ff', 4.5, true);
+      node.style.left = (w.x * 100) + '%';
+      node.style.top = (w.y * 100) + '%';
     }
-    for (const s2 of match.switches) {
-      if (s2.active || s2.floor !== p.floor) continue;
-      plot(s2.x, s2.z, '#ffc247', 3.6, true);
-    }
-    for (const g of match.gates) {
-      if (g.floor !== p.floor) continue;
-      plot(g.x, g.z, g.open ? '#3dffa1' : '#ff7b6b', g.open ? 5 : 3.4, true);
-    }
-    // The player: always the centre, always facing up.
-    ctx.save();
-    ctx.translate(c, c);
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(6, 7);
-    ctx.lineTo(0, 4);
-    ctx.lineTo(-6, 7);
-    ctx.closePath();
-    ctx.fillStyle = '#ffe38a';
-    ctx.strokeStyle = 'rgba(10,30,48,0.65)';
-    ctx.lineWidth = 2;
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
   }
 
   hintFor(match) {
