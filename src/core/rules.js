@@ -31,7 +31,6 @@ import {
   floorY,
   floorBounds,
   isWalkable,
-  openSpotFor,
   pointInRect,
   randomPointOn,
   resolveMove,
@@ -752,7 +751,9 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
     stepPads(match, actor);
     stepDoors(match, actor, gim);
 
-    if ((actor.isCPU || input.escape) && tryEscape(match, actor)) return match;
+    // Only autonomous CPUs auto-escape. Human-controlled local/remote seats
+    // must use the contextual button; the host still validates gate distance.
+    if ((input.escape || (actor.isCPU && !Object.prototype.hasOwnProperty.call(inputs, actor.seat))) && tryEscape(match, actor)) return match;
 
     // Freezing touch: a wolf in its wolf body freezes every human it touches,
     // at once, with no button and no window to miss (Build 38).

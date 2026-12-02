@@ -487,3 +487,15 @@ for (const stage of Object.values(STAGE_BY_ID)) {
     }
   });
 }
+
+test('remote input cannot auto-escape; explicit escape is accepted', () => {
+  const m = matchOf({role: 'wolf'});
+  openGate(m);
+  const g = m.gates.find(g=>g.open);
+  const guest = m.actors.find(a=>a.role==='human');
+  Object.assign(guest,{x:g.x,z:g.z,floor:g.floor});
+  stepMatch(m,0.01,{[guest.seat]:{}});
+  assert.notEqual(m.phase,'result');
+  stepMatch(m,0.01,{[guest.seat]:{escape:true}});
+  assert.equal(m.winBy,'gate');
+});

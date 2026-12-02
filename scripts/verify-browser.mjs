@@ -503,7 +503,6 @@ await wait(200);
 const after = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
 check('fixed stick moves the player', Math.hypot(after.x - before.x, after.z - before.z) > 0.9, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
 
-const posA = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
 check('no contextual action is shown when nothing is in reach', await page.locator('#actionPrompt').isHidden());
 check('jump button has been removed', await page.locator('#jumpBtn').count() === 0);
 

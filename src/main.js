@@ -102,6 +102,7 @@ class App {
     this.match = null;
     this.phase = 'boot';
     this.hold = { action: false };
+    this.escapeUntil = 0;
     this.move = { x: 0, y: 0 };
     this.pointer = null;
     this.countdown = 0;
@@ -292,6 +293,8 @@ class App {
   /* ---------------------------------------------------------------- */
 
   startMatch(opts = {}) {
+    this.escapeUntil = 0;
+    this.hold.action = false;
     audio.unlock();
     audio.play('start');
     audio.setSound(this.settings.sound);
@@ -570,7 +573,13 @@ class App {
 
   setHold(key, on) {
     this.hold[key] = on;
-    if (on) audio.unlock();
+    if (on) {
+      audio.unlock();
+      if (key === 'action' && this.phase === 'play' && this.match && this.ui.nearAction(this.match)?.kind === 'escape') {
+        // Buffer a quick tap across render frames and 10 Hz guest input sends.
+        this.escapeUntil = performance.now() + 350;
+      }
+    }
   }
 
   tapWolf() {
@@ -669,7 +678,7 @@ class App {
       input.infect = this.infectTap;
       this.infectTap = null;
     }
-    if (this.hold.action) {
+    if (this.hold.action || performance.now() < this.escapeUntil) {
       const nearFrozen = this.match.actors.some(
         (a) => a.seat !== 0 && a.state === 'frozen' && this.match.actors[0].role === 'human'
           && a.floor === p.floor && Math.hypot(a.x - p.x, a.z - p.z) <= 2.6,
@@ -679,9 +688,9 @@ class App {
       );
       const nearGate = p.role === 'human' && this.match.gates.some(g => g.open && g.floor === p.floor && Math.hypot(g.x - p.x, g.z - p.z) <= 1.8);
       if (nearGate) input.escape = true;
-      else if (nearFrozen) input.rescue = true;
-      else if (nearSwitch) input.useSwitch = true;
-      else input.rescue = true;
+      else if (this.hold.action && nearFrozen) input.rescue = true;
+      else if (this.hold.action && nearSwitch) input.useSwitch = true;
+      else if (this.hold.action) input.rescue = true;
     }
     return { [p.seat]: input };
   }
