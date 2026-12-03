@@ -306,17 +306,18 @@ test('gimmick beats run on the match clock', () => {
 
   const space = matchOf({}, 'space');
   space.elapsed = 1;
-  assert.equal(gimmickPhase(space).warn, true);
-  space.elapsed = 3;
-  assert.equal(gimmickPhase(space).gravity, true);
+  assert.equal(gimmickPhase(space).flight, true, 'the ship is flying first');
   space.elapsed = 13;
-  assert.equal(gimmickPhase(space).gravity, false);
+  assert.equal(gimmickPhase(space).space, true, 'then it is out in space');
+  assert.equal(gimmickPhase(space).cells.length, 6, 'high-gravity cells while in space');
+  space.elapsed = 25;
+  assert.equal(gimmickPhase(space).earth, true, 'and back at Earth');
   const cells = gravityCells(space);
   assert.equal(cells.length, 6);
   for (const c of cells) assert.ok(isWalkable(space.stage, c.floor, c.x, c.z, 1.0));
 });
 
-test('speed zones: parade 135%, gravity cell 55%, high-gravity cell applies', () => {
+test('speed zones: parade 135%, space slow 58%, flight 128%', () => {
   const park = matchOf({}, 'park');
   const human = park.actors.find((a) => a.role === 'human');
   assert.ok(Math.abs(speedFactorAt(park, human, { parade: true }) - 1.35) < 1e-9);
@@ -328,7 +329,9 @@ test('speed zones: parade 135%, gravity cell 55%, high-gravity cell applies', ()
   human.x = cell.x;
   human.z = cell.z;
   human.floor = cell.floor;
-  assert.ok(Math.abs(speedFactorAt(space, human, { gravity: true, cells }) - 0.55) < 1e-9);
+  assert.ok(Math.abs(speedFactorAt(space, human, { space: true, cells }) - 0.58) < 1e-9);
+  assert.ok(Math.abs(speedFactorAt(space, human, { flight: true }) - 1.28) < 1e-9);
+  assert.ok(Math.abs(speedFactorAt(space, human, { earth: true }) - 1) < 1e-9);
 });
 
 test('the school shutter keeps players out of the classroom while it is shut', () => {

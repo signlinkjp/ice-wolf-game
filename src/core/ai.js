@@ -24,7 +24,20 @@ function navOf(match) {
 
 function aiOf(actor) {
   if (!actor.ai) {
-    actor.ai = { goal: null, goalKey: '', path: null, pathAt: 0, wp: 0, wander: null, stuckAt: 0, lastX: actor.x, lastZ: actor.z };
+    actor.ai = {
+      goal: null,
+      goalKey: '',
+      path: null,
+      pathAt: 0,
+      wp: 0,
+      wander: null,
+      stuckAt: 0,
+      lastX: actor.x,
+      lastZ: actor.z,
+      stuckHits: 0,
+      avoidKey: '',
+      avoidUntil: 0,
+    };
   }
   return actor.ai;
 }
@@ -33,14 +46,41 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
+/**
+ * Set (or keep) a goal. Build 41: a goal the body could not walk to lately is
+ * refused for a few seconds, so the brain takes another route instead of
+ * pushing into the same wall forever.
+ */
 function setGoal(match, actor, goal, key, force = false) {
   const ai = aiOf(actor);
-  if (!force && ai.goalKey === key && ai.path) return;
+  if (!force && ai.avoidKey === key && match.elapsed < ai.avoidUntil) return false;
+  if (!force && ai.goalKey === key && ai.path) return true;
   ai.goal = goal;
   ai.goalKey = key;
   ai.path = findPath(navOf(match), actor, goal);
   ai.pathAt = match.elapsed;
   ai.wp = 0;
+  return Boolean(ai.path);
+}
+
+/** A short step somewhere else, for a body that is wedged on its way. */
+function takeDetour(match, actor) {
+  const ai = aiOf(actor);
+  const spot = randomPointOn(match.stage, actor.floor, match.rng, ACTOR.radius * 1.6);
+  if (!spot) return steer(match, actor);
+  const key = `detour-${Math.round(spot.x)}-${Math.round(spot.z)}`;
+  ai.goal = { ...spot, floor: actor.floor };
+  ai.goalKey = key;
+  ai.path = findPath(navOf(match), actor, ai.goal);
+  ai.pathAt = match.elapsed;
+  ai.wp = 0;
+  return steer(match, actor);
+}
+
+/** Head for a goal, or take a detour when that goal is being avoided. */
+function go(match, actor, goal, key) {
+  if (setGoal(match, actor, goal, key)) return steer(match, actor);
+  return takeDetour(match, actor);
 }
 
 function steer(match, actor) {
@@ -94,13 +134,11 @@ function wanderPoint(match, actor) {
       // climbs when the body is heading up).
       const stair = nearestStair(match, actor);
       if (!stair) continue;
-      setGoal(match, actor, { x: stair.exitX, z: stair.exitZ, floor: stair.toFloor }, `stair-${stair.id}`);
       ai.wander = null;
-    } else {
-      setGoal(match, actor, { x, z, floor }, `wander-${Math.round(x)}-${Math.round(z)}`);
+      return go(match, actor, { x: stair.exitX, z: stair.exitZ, floor: stair.toFloor }, `stair-${stair.id}`);
     }
     ai.wander = { x, z, floor: spot.floor };
-    return steer(match, actor);
+    return go(match, actor, { x, z, floor }, `wander-${Math.round(x)}-${Math.round(z)}`);
   }
   return { mx: 0, mz: 0 };
 }
@@ -113,8 +151,23 @@ function nearestBy(actor, list, max = Infinity) {
   let best = null;
   let bestD = max;
   for (const item of list) {
+    const d = distance(actor, item) + (item.floor === actor.floor ? 0 : 6);
+    if (d < bestD) {
+      best = item;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** The nearest of a list on this floor at all. */
+function nearestHere(actor, list, max = Infinity) {
+  let best = null;
+  let bestD = max;
+  for (const item of list) {
+    if (item.floor !== actor.floor) continue;
     const d = distance(actor, item);
-    if (item.floor === actor.floor && d < bestD) {
+    if (d < bestD) {
       best = item;
       bestD = d;
     }
@@ -123,7 +176,17 @@ function nearestBy(actor, list, max = Infinity) {
 }
 
 export function brain(match, actor, dt, gim = null) {
+  const move = decide(match, actor, dt, gim);
+  // Remember whether the body was actually asked to walk: a CPU standing on a
+  // switch (or holding a rescue) must not be mistaken for a body wedged on a
+  // wall, or the unstick logic walks it away from the job it was doing.
+  if (actor.ai) actor.ai.pushed = Math.hypot(move.mx || 0, move.mz || 0) > 0.12;
+  return move;
+}
+
+function decide(match, actor, dt, gim = null) {
   if (match.phase !== 'play') return { mx: 0, mz: 0 };
+  if (actor.ride) return { mx: 0, mz: 0 };
   if (!actor.ai) aiOf(actor);
   const ai = actor.ai;
   // Re-path now and then; the world is small and the paths are cheap.
@@ -135,17 +198,33 @@ export function brain(match, actor, dt, gim = null) {
     // front of the school corridor (found in Build 37).
     ai.wp = 0;
   }
-  // Unstick: if the actor barely moved for a second, drop the goal.
-  if (match.elapsed - ai.stuckAt > 1) {
+  // Unstick (Build 41). Build 40 dropped the path but left the goal key alone,
+  // so the next line of the brain re-created the same route and the CPU ground
+  // against the same wall (or the same stairwell landing) for the whole match.
+  if (match.elapsed - ai.stuckAt > 0.7) {
     const moved = Math.hypot(actor.x - ai.lastX, actor.z - ai.lastZ);
-    if (moved < 0.25 && actor.moving) ai.path = null;
+    const busy = Boolean(actor.switchHold || actor.rescueHold || actor.ride);
+    if (ai.goalKey && ai.pushed && !busy && moved < 0.3) {
+      ai.stuckHits += 1;
+      ai.avoidKey = ai.goalKey;
+      ai.avoidUntil = match.elapsed + 3 + ai.stuckHits * 1.5;
+      ai.path = null;
+      ai.goal = null;
+      ai.goalKey = '';
+      ai.wander = null;
+      ai.tookDetour = match.elapsed;
+    } else if (moved > 0.9) {
+      ai.stuckHits = 0;
+    }
     ai.lastX = actor.x;
     ai.lastZ = actor.z;
     ai.stuckAt = match.elapsed;
   }
+  // A body that was wedged takes a fresh direction before it picks a job again.
+  if (ai.tookDetour && match.elapsed - ai.tookDetour < 1.1) return takeDetour(match, actor);
 
   const enemies = wolvesAlive(match);
-  const nearestWolf = nearestBy(actor, enemies);
+  const nearestWolf = nearestHere(actor, enemies);
   const wolfNear = nearestWolf ? distance(actor, nearestWolf) : Infinity;
   const inWolfMode = nearestWolf ? nearestWolf.wolfTimer > 0 : false;
 
@@ -155,14 +234,15 @@ export function brain(match, actor, dt, gim = null) {
       const target = match.actors.find((a) => a.seat === actor.rescueHold.seat);
       if (target && target.state === 'frozen') return rescueInput(match, actor, target);
     }
-    const thaw = nearestBy(actor, targetableFrozen(match), 16);
+    const frozen = targetableFrozen(match);
+    const thaw = nearestHere(actor, frozen, 16);
     if (thaw) {
       if (distance(actor, thaw) <= 1.9) return rescueInput(match, actor, thaw);
-      if (!inWolfMode || wolfNear > 4) {
-        setGoal(match, actor, thaw, `thaw-${thaw.seat}`);
-        return steer(match, actor);
-      }
+      if (!inWolfMode || wolfNear > 4) return go(match, actor, thaw, `thaw-${thaw.seat}`);
     }
+    // A teammate frozen in the other hall is still a reason to take the stairs.
+    const thawFar = thaw ? null : nearestBy(actor, frozen, 60);
+    if (thawFar && !inWolfMode) return go(match, actor, thawFar, `thaw-${thawFar.seat}`);
     // 2. Run from a wolf that is hunting right now.
     if (inWolfMode && wolfNear < 6.5) {
       const dx = actor.x - nearestWolf.x;
@@ -171,17 +251,13 @@ export function brain(match, actor, dt, gim = null) {
       const fleeX = actor.x + (dx / len) * 6;
       const fleeZ = actor.z + (dz / len) * 6;
       if (isWalkable(match.stage, actor.floor, fleeX, fleeZ, ACTOR.radius)) {
-        setGoal(match, actor, { x: fleeX, z: fleeZ, floor: actor.floor }, `flee-${Math.round(fleeX)}-${Math.round(fleeZ)}`);
-        return steer(match, actor);
+        return go(match, actor, { x: fleeX, z: fleeZ, floor: actor.floor }, `flee-${Math.round(fleeX)}-${Math.round(fleeZ)}`);
       }
     }
     // 3. An opened gate is the win: run for it.
     if (match.gateOpened !== null) {
       const gate = match.gates.find((g) => g.open);
-      if (gate) {
-        setGoal(match, actor, gate, `gate-${gate.id}`);
-        return steer(match, actor);
-      }
+      if (gate) return go(match, actor, gate, `gate-${gate.id}`);
     }
     // 4. Otherwise work the switches — including the ones on the other floor,
     // because the stairwells are there to be used.
@@ -189,67 +265,47 @@ export function brain(match, actor, dt, gim = null) {
     const sw = nearestBy(actor, open);
     if (sw) {
       if (distance(actor, sw) <= 1.4) return { mx: 0, mz: 0, useSwitch: true };
-      setGoal(match, actor, sw, `switch-${sw.id}`);
-      return steer(match, actor);
-    }
-    if (open.length) {
-      const away = open.slice().sort((a, b) => distance(actor, a) - distance(actor, b))[0];
-      setGoal(match, actor, away, `switch-${away.id}`);
-      return steer(match, actor);
+      return go(match, actor, sw, `switch-${sw.id}`);
     }
     return wanderPoint(match, actor);
   }
 
   // ---- wolves ----
   const humans = livingHumans(match);
-  const frozen = match.actors.filter((a) => a.state === 'frozen' && a.role === 'human');
+  const frozenList = match.actors.filter((a) => a.state === 'frozen' && a.role === 'human');
   // Only the master wolf (firstWolf) may name the bait ice; the second wolf
   // and the trap-born third wolf keep hunting. The master wolf is a wolf the
   // whole match (Build 38), so it can do this at any time.
-  if (actor.role === 'firstWolf' && !match.infectionUsed && frozen.length) {
-    const near = nearestBy(actor, frozen, WOLF.infectRange);
+  if (actor.role === 'firstWolf' && !match.infectionUsed && frozenList.length) {
+    const near = nearestHere(actor, frozenList, WOLF.infectRange);
     if (near) return { mx: 0, mz: 0, infect: near.seat };
   }
+  // Build 41: the prey can be in the other hall. A wolf that could only see its
+  // own floor simply stopped at the ridge whenever the humans crossed over.
   const prey = nearestBy(actor, humans);
   if (!prey) return wanderPoint(match, actor);
 
   if (actor.role === 'werewolf') {
     // A werewolf can only hunt while transformed.
-    if (actor.wolfTimer > 0) {
-      setGoal(match, actor, prey, `hunt-${prey.seat}`);
-      return steer(match, actor);
-    }
+    if (actor.wolfTimer > 0) return go(match, actor, prey, `hunt-${prey.seat}`);
     const d = distance(actor, prey);
     const ready = actor.wolfCooldown <= 0.2;
-    const unwatched = humans.filter((h) => distance(h, actor) < 7).length <= 1;
-    if (ready && d < 4.2 && unwatched) return { mx: 0, mz: 0, wolf: true };
+    const unwatched = humans.filter((h) => h.floor === actor.floor && distance(h, actor) < 7).length <= 1;
+    if (ready && prey.floor === actor.floor && d < 4.2 && unwatched) return { mx: 0, mz: 0, wolf: true };
     // Blend in: walk the switches like everyone else.
     const sw = nearestBy(actor, match.switches.filter((s) => !s.active && !s.triggered));
     if (sw && d > 5) {
       if (distance(actor, sw) <= 1.4) return { mx: 0, mz: 0, useSwitch: true };
-      setGoal(match, actor, sw, `switch-${sw.id}`);
-      return steer(match, actor);
+      return go(match, actor, sw, `switch-${sw.id}`);
     }
-    if (d > 5) {
-      setGoal(match, actor, prey, `stalk-${prey.seat}`);
-      return steer(match, actor);
-    }
+    if (d > 5) return go(match, actor, prey, `stalk-${prey.seat}`);
     return wanderPoint(match, actor);
   }
 
   // First wolf: a wolf for the whole match, in wolf body and freezing touch
-  // from the first frame. It hunts whenever it shares a floor with a human.
-  const d = distance(actor, prey);
-  if (prey.floor === actor.floor) {
-    setGoal(match, actor, prey, `hunt-${prey.seat}`);
-    return steer(match, actor);
-  }
-  // The prey is in the other hall: cross, then hunt.
-  if (d > 4) {
-    setGoal(match, actor, prey, `stalk-${prey.seat}`);
-    return steer(match, actor);
-  }
-  return wanderPoint(match, actor);
+  // from the first frame. It hunts a human in either hall — the nav grid knows
+  // the stairs, so the route crosses by itself.
+  return go(match, actor, prey, `hunt-${prey.seat}`);
 }
 
 export function makeBrain() {

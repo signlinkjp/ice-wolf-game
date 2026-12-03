@@ -1,4 +1,4 @@
-# ICE WOLF — Three.js edition (v1.2.0 / Build 40 + 操作・ビジュアル刷新)
+# ICE WOLF — Three.js edition (v1.2.0 / Build 40 + Build 41 演出＆バグ改修)
 
 氷の上で遊ぶ人狼ゲーム。
 マスター鬼はずっと鬼で、触れるだけで人間を凍らせます。人狼鬼は5秒だけ変身して凍らせ、
@@ -7,6 +7,7 @@
 このリポジトリは **v1.2.0 (Build 35) で GDevelop から Three.js に作り直し、Build 36 で音声・日本語起動・通知分離とステージの視認性、Build 37 で6ステージの2階形状と凍結カメラ・キャラ造形、Build 38 で1F/2Fの別フロア化・広大化・マスター鬼の常時鬼・接触凍結・オープニング・カメラ・スイッチ表記・教室閉じ込めを直したもの** です。
 そのうえで今回、**ルール・通信・ステージ構成はそのままに、Roblox 級の三人称カメラ・操作・明るいブロック調の見た目へ刷新**しました（`docs/v120-look-pass.md`。この刷新は Build 39 として TestFlight に配信）。
 Build 40 は、Build 39 を実機で触って出た**遊びづらさの修正**（ホール拡張・開始位置の分散・引きカメラ・脱出の明示操作・フロア全体図・鬼の警告）を載せたビルドです。
+Build 41（次回発火分）は、**バグ4件の修正（CPUの別フロア追跡・人狼鬼の変身・処理済みスイッチの消去・毎試合ランダム配置）と、全6ステージ固有の演出**（氷の慣性／巨大魚の群れ／教室の密室／宇宙船の航行フェーズ／吹雪のホワイトアウト／観覧車・コースター・巨大迷路）です。詳細は `docs/v120-build41-changes.md`。
 ゲーム本体は `src/` の素の ES モジュール + `vendor/three.module.js`（r160）。
 ビルドはファイルを `www/` に集めるだけで、バンドラも外部 CDN も使いません。
 iOS シェル（`ios/`）・Bundle ID `jp.signlink.IceWolf`・課金 `jp.signlink.IceWolf.pro`・
@@ -21,8 +22,9 @@ src/
   audio.js           WebAudio の効果音とBGM（バックグラウンド復帰対応）
   iap.js             StoreKit 2 プラグイン（IceWolfStoreKit）の呼び出し
   online.js          Supabase Realtime（Broadcast/Presence）のルームと同期
-  data/stages.js     6ステージの2つのホール（1F/2F）・階段/ワープ・壁・パッド・スイッチ候補・ギミック・配色
-  core/rules.js      ルール（役・凍結・救助・スイッチ・ゲート・勝敗・ギミック）
+  data/stages.js     6ステージの2つのホール（1F/2F）・壁・パッド・ギミック・配色（作者の基準配置）
+  core/layout.js     試合ごとの配置（階段・ワープ・ゲート・スイッチ候補・迷路・乗り物）と最小距離
+  core/rules.js      ルール（役・凍結・救助・スイッチ・ゲート・勝敗・ギミック・乗り物）
   core/geometry.js   ホール形状から外周壁と2階層ナビ（階段・ワープをリンク）を導出
   core/ai.js         CPU（人間は救助とスイッチ、人狼は追跡と変身）
   render/            Three.js（ステージ・キャラ・エフェクト・カメラ・スタッド/ブロック調の生成テクスチャ）
@@ -43,7 +45,8 @@ npm ci
 npm run build        # src/ + assets/ + vendor/ + index.html + styles.css -> www/
 npm test             # ユニットテスト（ルール・ステージ・12言語・通信・ガード）
 npm run verify       # npm test && build && iOSシェル検証
-npm run test:e2e     # 実ブラウザ検証（Chromium）＋ downloads/icewolf-threejs-*.png
+npm run test:e2e     # 実ブラウザ検証（Chromium）＋ スクショ
+node scripts/verify-build41.mjs   # Build 41 の演出・変身・ランダム配置の実ブラウザ検証
 npm run ios:sync     # build + npx cap sync ios
 npm run ios:build    # 署名して IPA（--upload で TestFlight）
 ```

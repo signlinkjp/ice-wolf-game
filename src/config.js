@@ -177,11 +177,74 @@ export const MATCH = {
 
 /** Stage gimmick rhythms (all read from the host's match clock). */
 export const GIMMICK = {
-  aquarium: { mantaPeriod: 27, mantaLength: 3, currentPower: 1.35 },
-  park: { period: 16, length: 5, speed: 1.35 },
-  lodge: { period: 29, length: 5, slide: 0.82 },
+  /** The aquarium's creatures cross the view at random beats. */
+  aquarium: {
+    mantaPeriod: 27,
+    mantaLength: 3,
+    currentPower: 1.35,
+    /** Build 41: a whole school of big fish darkens the camera for a while. */
+    schoolPeriod: 22,
+    schoolLength: 4.5,
+  },
+  /** The park: the parade, the ferris wheel ride and the coaster dash. */
+  park: {
+    period: 16,
+    length: 5,
+    speed: 1.35,
+    rideSeconds: 5,
+    coasterSeconds: 2.4,
+    /** How high the wheel carries its rider, in metres. */
+    rideLift: 4.6,
+  },
+  lodge: {
+    period: 29,
+    length: 5,
+    slide: 0.82,
+    /** Build 41: the whiteout. A warning first, then seconds of no sight. */
+    whiteoutPeriod: 26,
+    whiteoutWarn: 3,
+    whiteoutLength: 4.5,
+  },
   school: { period: 26, chime: 2.5, shut: 5 },
-  space: { period: 28, warn: 2.5, length: 10, slow: 0.55, cells: 6, cellRadius: 1.7 },
+  /**
+   * Build 41: the ship's journey is the gimmick — flying is fast, space is
+   * slow, back at Earth the ice is normal again.
+   */
+  space: {
+    period: 30,
+    flight: 11,
+    space: 12,
+    fast: 1.28,
+    slow: 0.58,
+    cells: 6,
+    cellRadius: 1.7,
+  },
+};
+
+/** Build 41: the classic rink keeps a little of the last stride (ice inertia). */
+export const ICE = {
+  /** How quickly the skates bite when the stick is pushed (per second). */
+  accel: 8.5,
+  /** How slowly a body that stops pushing drifts to a halt (per second). */
+  glide: 1.55,
+  /** Never faster than this factor of the walk. */
+  cap: 1.14,
+};
+
+/** Build 41: every match lays its objectives out fresh under these distances. */
+export const PLACE = {
+  /** A zone or switch keeps this much clear ice around it. */
+  wallClear: 1.2,
+  /** A gate stands this far inside the hall wall. */
+  gateInset: 1.6,
+  gateGate: 12,
+  gateOther: 6,
+  stairWarp: 12,
+  stairStair: 10,
+  warpWarp: 12,
+  switchSwitch: 5,
+  switchZone: 4,
+  switchGate: 2.5,
 };
 
 export const ONLINE = {

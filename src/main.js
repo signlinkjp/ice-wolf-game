@@ -7,7 +7,7 @@
  */
 import { APP, ACTOR, CAMERA, CONTROLS, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, STORAGE, ONLINE } from './config.js';
 import { STAGE_BY_ID, STAGES, stageById } from './data/stages.js';
-import { createMatch, stepMatch, mulberry32, gimmickPhase, isWolfRole } from './core/rules.js';
+import { createMatch, stepMatch, mulberry32, gimmickPhase, isWolfRole, canTransform } from './core/rules.js';
 import { brain } from './core/ai.js';
 import { floorCenter, isWalkable } from './core/geometry.js';
 import { i18n, t, stampText, STAMP_IDS } from './i18n.js';
@@ -103,6 +103,11 @@ class App {
     this.phase = 'boot';
     this.hold = { action: false };
     this.escapeUntil = 0;
+    // Build 41: one-shot presses (変身 / 指名) wait as pending input instead of
+    // a single-frame flag. On an online guest the input only leaves the phone at
+    // 10 Hz, so a one-frame flag was dropped nine times out of ten — the reason
+    // a fresh werewolf could press 変身 and nothing happened.
+    this.pending = { wolf: false, infect: null, at: 0 };
     this.move = { x: 0, y: 0 };
     this.pointer = null;
     this.countdown = 0;
@@ -304,7 +309,10 @@ class App {
     const seed = typeof opts === 'object' && opts.seed ? opts.seed : undefined;
     this.match = createMatch(this.stage, this.settings, { seed });
     this.match.spectateSeat = null;
-    this.view.setStage(this.stage);
+    // Build 41: the match owns this kickoff's layout (random stairs, warps,
+    // gates, switch spots, the park's maze and rides), so the view, the AI and
+    // the rules all read the same stage object.
+    this.view.setStage(this.match.stage);
     this.view.buildActors(this.match);
     // Build 39: a match opens with the camera behind the runner and the hall
     // in front of them, not with the spawn wall at their back.
@@ -587,11 +595,12 @@ class App {
     const p = this.match.actors[0];
     // The master wolf is a wolf all match: no button, no window to open.
     if (p.role === 'human' || p.role === 'firstWolf') return;
-    if (p.wolfCooldown > 0 || p.wolfTimer > 0) {
-      this.ui.toast(t('hud.blocked'), 'warn');
+    if (!canTransform(p)) {
+      if (p.wolfCooldown > 0) this.ui.toast(t('hud.blocked'), 'warn');
       return;
     }
-    this.wolfTap = true;
+    this.pending.wolf = true;
+    this.pending.at = performance.now();
     audio.play('wolf');
     this.view.shakeCamera(0.3);
   }
@@ -608,7 +617,8 @@ class App {
       this.ui.toast(t('hud.noTarget'), 'warn');
       return;
     }
-    this.infectTap = target.seat;
+    this.pending.infect = target.seat;
+    this.pending.at = performance.now();
   }
 
   toggleCamera() {
@@ -670,21 +680,18 @@ class App {
     const p = this.match.actors[0];
     const w = this.worldMove();
     const input = { mx: w.mx, mz: w.mz };
-    if (this.wolfTap) {
-      input.wolf = true;
-      this.wolfTap = false;
-    }
-    if (this.infectTap !== undefined && this.infectTap !== null) {
-      input.infect = this.infectTap;
-      this.infectTap = null;
-    }
+    // A press stays pending until the rules have actually taken it, so a slow
+    // frame or the guest's 10 Hz send can never swallow it.
+    const fresh = performance.now() - this.pending.at < 2000;
+    if (this.pending.wolf && fresh) input.wolf = true;
+    if (this.pending.infect !== null && fresh) input.infect = this.pending.infect;
     if (this.hold.action || performance.now() < this.escapeUntil) {
       const nearFrozen = this.match.actors.some(
         (a) => a.seat !== 0 && a.state === 'frozen' && this.match.actors[0].role === 'human'
           && a.floor === p.floor && Math.hypot(a.x - p.x, a.z - p.z) <= 2.6,
       );
       const nearSwitch = this.match.switches.some(
-        (s) => !s.active && s.floor === p.floor && Math.hypot(s.x - p.x, s.z - p.z) <= 1.9,
+        (s) => !s.active && !s.triggered && s.floor === p.floor && Math.hypot(s.x - p.x, s.z - p.z) <= 1.9,
       );
       const nearGate = p.role === 'human' && this.match.gates.some(g => g.open && g.floor === p.floor && Math.hypot(g.x - p.x, g.z - p.z) <= 1.8);
       if (nearGate) input.escape = true;
@@ -769,6 +776,7 @@ class App {
     }
     this.applyFrozenPan(effectiveDt);
     stepMatch(m, effectiveDt, inputs, brain);
+    this.settlePending();
     this.handleEvents();
     this.announceGimmick();
 
@@ -821,10 +829,34 @@ class App {
       this.online.sendInput({ ...input, x: p.x, z: p.z, yaw: p.yaw, floor: p.floor });
     }
     this.online.checkHost(m, now);
+    this.settlePending();
     this.handleEvents();
     this.view.updateActors(m, dt);
     this.view.updateCamera(m, dt, this.settings.camera);
     this.updateHud();
+  }
+
+  /**
+   * Build 41: a pending one-shot press is finished only when the rules have
+   * taken it (the body is a wolf, the ice has been named, or the press no
+   * longer applies). Until then it rides along with every input frame.
+   */
+  settlePending() {
+    const m = this.match;
+    if (!m) return;
+    const p = m.actors[0];
+    if (this.pending.wolf) {
+      if (p.form === 'wolf' || p.wolfTimer > 0 || p.role !== 'werewolf' || p.state !== 'active') {
+        this.pending.wolf = false;
+      } else if (performance.now() - this.pending.at > 2000) {
+        this.pending.wolf = false;
+      }
+    }
+    if (this.pending.infect !== null) {
+      if (m.infectionUsed || p.role !== 'firstWolf' || performance.now() - this.pending.at > 2000) {
+        this.pending.infect = null;
+      }
+    }
   }
 
   updateHud() {
@@ -883,11 +915,20 @@ class App {
         sound = 'warning';
       }
     } else if (gim.kind === 'aquarium') {
-      key = gim.manta ? 'manta' : 'calm';
-      if (gim.manta) {
-        text = t('fx.manta');
-        sound = 'warp';
-        kind = 'good';
+      // The giant manta still announces itself; the school of big fish gets its
+      // own notice, naming what is swimming across the view.
+      if (gim.school) {
+        key = `school-${gim.schoolKind}`;
+        text = t(`fx.sea-${gim.schoolKind}`);
+        sound = 'warning';
+        kind = 'warn';
+      } else {
+        key = gim.manta ? 'manta' : 'calm';
+        if (gim.manta) {
+          text = t('fx.manta');
+          sound = 'warp';
+          kind = 'good';
+        }
       }
     } else if (gim.kind === 'park') {
       key = gim.parade ? 'parade' : 'calm';
@@ -897,20 +938,33 @@ class App {
         kind = 'good';
       }
     } else if (gim.kind === 'lodge') {
-      key = gim.blizzard ? 'blizzard' : 'calm';
-      if (gim.blizzard) {
+      key = gim.whiteoutWarn ? 'whiteout-warn' : gim.whiteout ? 'whiteout' : gim.blizzard ? 'blizzard' : 'calm';
+      if (gim.whiteoutWarn) {
+        text = t('fx.whiteoutWarn');
+        sound = 'warning';
+      } else if (gim.whiteout) {
+        text = t('fx.whiteout');
+        sound = 'warning';
+        kind = 'bad';
+        this.vibrate(70);
+      } else if (gim.blizzard) {
         text = t('fx.blizzard');
         sound = 'warning';
       }
     } else if (gim.kind === 'space') {
-      key = gim.warn ? 'warn' : gim.gravity ? 'gravity' : 'calm';
-      if (gim.warn) {
-        text = t('fx.gravity');
+      // The journey: flying is fast, space is slow, Earth is the ice as usual.
+      key = gim.phaseName || 'calm';
+      if (gim.flight) {
+        text = t('fx.spaceFlight');
+        sound = 'pad';
+        kind = 'good';
+      } else if (gim.space) {
+        text = t('fx.spaceSlow');
         sound = 'warning';
-      } else if (gim.gravity) {
-        text = t('fx.gravity');
-        sound = 'trap';
-        kind = 'bad';
+      } else if (gim.earth) {
+        text = t('fx.spaceEarth');
+        sound = 'door';
+        kind = 'good';
       }
     }
     const announceKey = `${gim.kind}:${key}`;
@@ -1004,6 +1058,16 @@ class App {
           break;
         case 'warp':
           audio.play('warp');
+          break;
+        case 'ride':
+          audio.play(ev.kind === 'coaster' ? 'warp' : 'pad');
+          this.view.shakeCamera(ev.kind === 'coaster' ? 0.35 : 0.15);
+          if (ev.seat === 0) {
+            this.ui.toast(t(ev.kind === 'coaster' ? 'fx.coaster' : 'fx.ferris', { n: Math.round(ev.seconds || 0) }), 'good');
+          }
+          break;
+        case 'rideEnd':
+          if (ev.seat === 0) this.ui.toast(t('fx.rideEnd'));
           break;
         case 'speedPad':
           audio.play('pad');

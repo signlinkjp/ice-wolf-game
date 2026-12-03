@@ -20,6 +20,7 @@
  */
 import {
   ACTOR,
+  ICE,
   MATCH,
   PAD,
   RESCUE,
@@ -35,6 +36,7 @@ import {
   randomPointOn,
   resolveMove,
 } from './geometry.js';
+import { randomLayout, rideAt, coasterEnd, insideMaze } from './layout.js';
 
 /* ------------------------------------------------------------------ */
 /* Seeded randomness                                                   */
@@ -149,6 +151,9 @@ function spreadSpawns(stage, count, rng) {
     for (let x = b.x0 + 4; x <= b.x1 - 4; x += 4) {
       for (let z = b.z0 + 4; z <= b.z1 - 4; z += 4) {
         if (!isWalkable(stage, floor, x, z, ACTOR.radius + 0.4)) continue;
+        // Build 41: never start inside the park's maze — a spawn there would be
+        // a head start with no way to see where the walls are.
+        if (insideMaze(stage, x, z)) continue;
         const triggers = [...stage.stairs, ...stage.warps, ...stage.pads, ...stage.gates, ...stage.switchSpots];
         if (triggers.some(p => p.floor === floor && Math.hypot(p.x - x, p.z - z) < 3.2)) continue;
         pools[floor].push({ x, z, floor });
@@ -176,11 +181,15 @@ function spreadSpawns(stage, count, rng) {
 export function createMatch(stage, settings, opts = {}) {
   const seed = opts.seed ?? makeSeed();
   const rng = mulberry32(seed);
+  // Build 41: every match lays the stage out fresh (stairs, warps, gates, the
+  // switch candidates, the park's rides and maze). The seed decides it, so an
+  // online guest derives exactly the host's world from the start payload.
+  const layout = randomLayout(stage, mulberry32((seed ^ 0x517cc1b7) >>> 0));
   const players = Math.max(4, Math.min(MATCH.maxPlayers, settings.players || 7));
   const wolves = wolfCountFor(settings);
   const prefs = assignRoles({ players, wolves, preference: settings.role || 'random', rng });
 
-  const spawns = spreadSpawns(stage, players, mulberry32(seed ^ 0x6a09e667));
+  const spawns = spreadSpawns(layout, players, mulberry32(seed ^ 0x6a09e667));
   const actors = [];
   for (let i = 0; i < players; i += 1) {
     const raw = spawns[i];
@@ -203,6 +212,7 @@ export function createMatch(stage, settings, opts = {}) {
       moving: false,
       speedBoost: 0,
       warpCooldown: 0,
+      rideCooldown: 0,
       wolfTimer: 0,
       wolfCooldown: 0,
       frozenType: null,
@@ -219,14 +229,15 @@ export function createMatch(stage, settings, opts = {}) {
     });
   }
 
-  const switches = placeSwitches(stage, settings, rng, actors);
-  const gates = stage.gates.map((g) => ({ ...g, open: false }));
+  const switches = placeSwitches(layout, settings, rng, actors);
+  const gates = layout.gates.map((g) => ({ ...g, open: false }));
 
   return {
     id: `m${seed.toString(36)}`,
     seed,
     rng,
-    stage,
+    stage: layout,
+    baseStageId: stage.id,
     settings: {
       players,
       wolves,
@@ -315,6 +326,24 @@ export function trapEnabled(settings) {
 /* Gimmicks                                                            */
 /* ------------------------------------------------------------------ */
 
+/** A deterministic 0..1 from the match seed and a beat index. */
+function beatUnit(match, index) {
+  return mulberry32((match.seed ^ (index * 0x9e3779b1)) >>> 0)();
+}
+
+/**
+ * A window that starts at a random moment of every period: `on` for `length`
+ * seconds, then quiet until the period rolls over. The start is seeded, so the
+ * host and every guest see the same beat.
+ */
+function randomWindow(match, t, period, length) {
+  const index = Math.floor(t / period);
+  const slot = t - index * period;
+  const offset = beatUnit(match, index + 1) * Math.max(0.01, period - length);
+  const phase = (slot - offset + period) % period;
+  return { on: phase < length, phase, index, offset };
+}
+
 export function gimmickPhase(match) {
   const g = match.stage.gimmick;
   if (!g) return null;
@@ -329,8 +358,17 @@ export function gimmickPhase(match) {
   }
   if (g.kind === 'aquarium') {
     const cycle = g.cycle;
+    // The giant manta keeps its steady beat; the school of big fish crosses the
+    // view at a random moment of its own (Build 41).
     state.active = t % cycle.mantaPeriod < cycle.mantaLength;
     state.manta = state.active;
+    const school = randomWindow(match, t, cycle.schoolPeriod, cycle.schoolLength);
+    state.school = school.on;
+    state.schoolIndex = school.index;
+    // Three species take turns: a whale, a run of sharks, a wall of sardines.
+    state.schoolKind = ['whale', 'sharks', 'sardines'][school.index % 3];
+    state.schoolLeft = school.on ? Math.ceil(cycle.schoolLength - school.phase) : 0;
+    state.active = state.active || state.school;
     return state;
   }
   if (g.kind === 'park') {
@@ -339,8 +377,20 @@ export function gimmickPhase(match) {
     return state;
   }
   if (g.kind === 'lodge') {
-    state.active = t % g.cycle.period < g.cycle.length;
+    const cycle = g.cycle;
+    state.active = t % cycle.period < cycle.length;
     state.blizzard = state.active;
+    // Build 41: the whiteout — a warning, then seconds in which nobody and
+    // nothing of the rink can be seen (only names, warps, stairs and the
+    // switches still waiting).
+    const white = randomWindow(match, t, cycle.whiteoutPeriod, cycle.whiteoutWarn + cycle.whiteoutLength);
+    const inWhite = white.on;
+    state.whiteoutWarn = inWhite && white.phase < cycle.whiteoutWarn;
+    state.whiteout = inWhite && white.phase >= cycle.whiteoutWarn;
+    state.whiteoutLeft = state.whiteout
+      ? Math.ceil(cycle.whiteoutWarn + cycle.whiteoutLength - white.phase)
+      : 0;
+    state.active = state.active || inWhite;
     return state;
   }
   if (g.kind === 'school') {
@@ -353,15 +403,28 @@ export function gimmickPhase(match) {
       : state.shut
         ? Math.ceil(g.cycle.chime + g.cycle.shut - phase)
         : 0;
+    state.rooms = state.shut ? g.rooms || [] : [];
     return state;
   }
   if (g.kind === 'space') {
-    const phase = t % g.cycle.period;
-    state.warn = phase < g.cycle.warn;
-    state.active = phase >= g.cycle.warn && phase < g.cycle.warn + g.cycle.length;
-    state.gravity = state.active;
-    state.cells = state.warn || state.active ? gravityCells(match) : [];
-    state.countdown = state.warn ? Math.ceil(g.cycle.warn - phase) : 0;
+    // Build 41: the ship's journey is the beat. Flight is fast, space is slow,
+    // Earth is the ice as usual; the phase is what the HUD and the lights show.
+    const cycle = g.cycle;
+    const phase = t % cycle.period;
+    const inSpace = phase >= cycle.flight && phase < cycle.flight + cycle.space;
+    state.phaseName = phase < cycle.flight ? 'flight' : inSpace ? 'space' : 'earth';
+    state.flight = state.phaseName === 'flight';
+    state.space = state.phaseName === 'space';
+    state.earth = state.phaseName === 'earth';
+    state.gravity = inSpace;
+    state.active = inSpace;
+    state.warn = inSpace && phase - cycle.flight < 2;
+    state.cells = inSpace ? gravityCells(match) : [];
+    state.countdown = state.space
+      ? Math.ceil(cycle.flight + cycle.space - phase)
+      : state.flight
+        ? Math.ceil(cycle.flight - phase)
+        : 0;
     return state;
   }
   return state;
@@ -403,11 +466,14 @@ export function speedFactorAt(match, actor, gim) {
   if (g.kind === 'park' && gim && gim.parade) factor *= g.cycle.speed;
   if (g.kind === 'space') {
     if ((g.lowGravity || []).some((z) => inZone(z, actor))) factor *= 1.18;
-    if (gim && gim.gravity) {
+    if (gim && gim.flight) factor *= g.cycle.fast;
+    else if (gim && gim.space) {
+      // Out in space the whole body drifts: slow everywhere, slower still in a
+      // high-gravity cell.
       const cell = (gim.cells || []).find(
         (c) => c.floor === actor.floor && Math.hypot(c.x - actor.x, c.z - actor.z) <= c.r,
       );
-      if (cell) factor *= g.cycle.slow;
+      factor *= cell ? g.cycle.slow : 0.78;
     }
   }
   if (actor.speedBoost > 0) factor *= PAD.speedMultiplier;
@@ -423,18 +489,45 @@ export function emit(match, type, data = {}) {
 }
 
 /**
+ * Build 41: the one answer to "may this actor press 変身 right now?"
+ *
+ * The rules, the HUD button and the app's tap handler all read this, so the
+ * button can never look ready while the rules refuse it (and the reverse).
+ * A werewolf converted by the trap is a werewolf at once: the conversion clears
+ * its timers, so the button works on the very next frame.
+ */
+export function canTransform(actor) {
+  if (!actor || !isWolfRole(actor.role) || actor.state !== 'active' || actor.out) return false;
+  if (actor.role === 'firstWolf') return false;
+  if (actor.ride) return false;
+  if (actor.wolfTimer > 0) return false;
+  if (actor.wolfCooldown > 0) return false;
+  if (actor.form === 'wolf') return false;
+  return true;
+}
+
+/**
  * The werewolf transform. The master wolf has no button: it is already a wolf.
  */
 export function activateWolf(match, actor) {
-  if (!isWolfRole(actor.role) || actor.state !== 'active') return false;
-  if (actor.role === 'firstWolf') return false;
-  if (actor.wolfCooldown > 0 || actor.wolfTimer > 0) return false;
-  if (actor.form === 'wolf') return false;
+  if (!canTransform(actor)) return false;
   actor.wolfTimer = WOLF.modeSeconds;
   actor.wolfCooldown = WOLF.modeSeconds + WOLF.cooldownSeconds;
   actor.form = 'wolf';
+  actor.wolfAt = match.elapsed;
   emit(match, 'wolf-on', { seat: actor.seat });
   return true;
+}
+
+/**
+ * Build 41: a newly made werewolf (trap ice rescue or the trap switch) starts
+ * with a clean transform — no leftover timer, no leftover cooldown, human body.
+ */
+function makeWerewolf(actor) {
+  actor.role = 'werewolf';
+  actor.form = 'human';
+  actor.wolfTimer = 0;
+  actor.wolfCooldown = 0;
 }
 
 export function freezeHuman(match, wolf, victim) {
@@ -487,8 +580,7 @@ export function completeRescue(match, rescuer, target) {
   if (target.frozenType === 'wolfCandidate') {
     // The trap: the rescuer becomes the third wolf, the ice stays.
     if (match.actors.filter((a) => isWolfRole(a.role)).length < WOLF.maxWolves) {
-      rescuer.role = 'werewolf';
-      rescuer.form = 'human';
+      makeWerewolf(rescuer);
       rescuer.rescueHold = null;
       emit(match, 'trap', { seat: rescuer.seat, ice: target.seat });
     } else {
@@ -522,8 +614,7 @@ export function completeSwitch(match, actor, sw) {
   if (sw.trap && actor.role === 'human') {
     sw.triggered = true;
     if (match.actors.filter((a) => isWolfRole(a.role)).length < WOLF.maxWolves) {
-      actor.role = 'werewolf';
-      actor.form = 'human';
+      makeWerewolf(actor);
       emit(match, 'trapSwitch', { seat: actor.seat });
     } else {
       emit(match, 'switchMiss', { seat: actor.seat });
@@ -632,8 +723,16 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
     }
     if (actor.speedBoost > 0) actor.speedBoost = Math.max(0, actor.speedBoost - dt);
     if (actor.warpCooldown > 0) actor.warpCooldown = Math.max(0, actor.warpCooldown - dt);
+    if (actor.rideCooldown > 0) actor.rideCooldown = Math.max(0, actor.rideCooldown - dt);
     if (actor.stairLock > 0) actor.stairLock = Math.max(0, actor.stairLock - dt);
     if (actor.climb > 0) actor.climb = Math.max(0, actor.climb - dt);
+
+    // Build 41: a ride owns the body for its seconds — the ferris wheel lifts
+    // the rider out of reach, the coaster carries them to the other station.
+    if (actor.ride) {
+      stepRide(match, actor, dt);
+      continue;
+    }
 
     let input = inputs[actor.seat];
     if (!input) {
@@ -686,7 +785,7 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
         }
       } else {
         const sw = match.switches
-          .filter((s) => !s.active && s.floor === actor.floor)
+          .filter((s) => !s.active && !s.triggered && s.floor === actor.floor)
           .find((s) => Math.hypot(s.x - actor.x, s.z - actor.z) <= SWITCH.range);
         if (sw) actor.switchHold = { id: sw.id, t: 0 };
       }
@@ -709,6 +808,26 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
       const speed = ACTOR.speed * factor;
       vx = dir.x * speed;
       vz = dir.z * speed;
+    }
+    // Build 41: the classic rink is ice. The skates bite a moment after the
+    // stick is pushed and the body keeps a little of its drift when it stops —
+    // never enough to lose control, just enough to feel the surface.
+    if (match.stage.slippery) {
+      const k = Math.min(1, dt * (dir ? ICE.accel : ICE.glide));
+      actor.slipX = (actor.slipX || 0) + (vx - (actor.slipX || 0)) * k;
+      actor.slipZ = (actor.slipZ || 0) + (vz - (actor.slipZ || 0)) * k;
+      const cap = ACTOR.speed * factor * ICE.cap;
+      const len = Math.hypot(actor.slipX, actor.slipZ);
+      if (len > cap && len > 0) {
+        actor.slipX *= cap / len;
+        actor.slipZ *= cap / len;
+      }
+      if (Math.hypot(actor.slipX, actor.slipZ) < 0.05) {
+        actor.slipX = 0;
+        actor.slipZ = 0;
+      }
+      vx = actor.slipX;
+      vz = actor.slipZ;
     }
     // The aquarium current pushes everyone standing in a lane.
     if (g && g.kind === 'aquarium') {
@@ -749,6 +868,7 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
     stepStairs(match, actor);
     stepWarps(match, actor);
     stepPads(match, actor);
+    stepRides(match, actor);
     stepDoors(match, actor, gim);
 
     // Only autonomous CPUs auto-escape. Human-controlled local/remote seats
@@ -761,6 +881,8 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
       for (const other of match.actors) {
         if (other.role !== 'human' || other.state !== 'active') continue;
         if (other.floor !== actor.floor) continue;
+        // A body on the wheel or the coaster is out of the chase entirely.
+        if (other.ride) continue;
         if (Math.hypot(other.x - actor.x, other.z - actor.z) <= WOLF.freezeRange) {
           freezeHuman(match, actor, other);
         }
@@ -770,6 +892,24 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
 
   checkEnd(match);
   return match;
+}
+
+/**
+ * Build 41: a teleport (stairs, warp, ride) invalidates the CPU's route. The
+ * brain keeps its own path on `actor.ai` — clearing `actor.path` cleared
+ * nothing, which is why a CPU that took the stairs kept walking a route that
+ * started in the hall it had just left and froze at the wall.
+ */
+export function resetAiPath(actor) {
+  actor.path = null;
+  if (actor.ai) {
+    actor.ai.path = null;
+    actor.ai.goalKey = '';
+    actor.ai.goal = null;
+    actor.ai.wp = 0;
+    actor.ai.wander = null;
+    actor.ai.pathAt = 0;
+  }
 }
 
 /**
@@ -786,7 +926,7 @@ function stepStairs(match, actor) {
     actor.z = s.exitZ;
     actor.climb = 0.45;
     actor.stairLock = 0.9;
-    actor.path = null;
+    resetAiPath(actor);
     actor.y = floorY(actor.floor);
     emit(match, 'stairs', { seat: actor.seat, to: actor.floor });
     return;
@@ -806,7 +946,7 @@ function stepWarps(match, actor) {
   actor.warpCooldown = PAD.warpCooldown;
   actor.climb = 0.3;
   actor.stairLock = 0.5;
-  actor.path = null;
+  resetAiPath(actor);
   emit(match, 'warp', { seat: actor.seat, floor: actor.floor });
 }
 
@@ -820,6 +960,87 @@ function stepPads(match, actor) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* The park's rides                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Standing on a ride starts it: the wheel lifts a body clear of the chase for
+ * five seconds, the coaster carries it to the other station in under three.
+ */
+function stepRides(match, actor) {
+  const stage = match.stage;
+  if (!stage.attractions || !stage.attractions.length) return;
+  if (actor.ride || actor.rideCooldown > 0) return;
+  const ride = rideAt(stage, actor.floor, actor.x, actor.z);
+  if (!ride) return;
+  if (ride.kind === 'ferris') {
+    actor.ride = {
+      kind: 'ferris',
+      t: 0,
+      dur: GIMMICK.park.rideSeconds,
+      x: ride.x,
+      z: ride.z,
+      baseX: actor.x,
+      baseZ: actor.z,
+      floor: actor.floor,
+    };
+    actor.x = ride.x;
+    actor.z = ride.z;
+    actor.moving = false;
+    emit(match, 'ride', { seat: actor.seat, kind: 'ferris', seconds: GIMMICK.park.rideSeconds });
+    return;
+  }
+  const end = coasterEnd(stage, ride);
+  actor.ride = {
+    kind: 'coaster',
+    t: 0,
+    dur: GIMMICK.park.coasterSeconds,
+    fromX: actor.x,
+    fromZ: actor.z,
+    toX: end.x,
+    toZ: end.z,
+    floor: actor.floor,
+  };
+  emit(match, 'ride', { seat: actor.seat, kind: 'coaster', seconds: GIMMICK.park.coasterSeconds });
+}
+
+/** Carry a riding body through its seconds, then put it back on the ice. */
+function stepRide(match, actor, dt) {
+  const r = actor.ride;
+  r.t += dt;
+  const u = Math.min(1, r.t / r.dur);
+  if (r.kind === 'coaster') {
+    actor.x = r.fromX + (r.toX - r.fromX) * u;
+    actor.z = r.fromZ + (r.toZ - r.fromZ) * u;
+    actor.y = Math.sin(Math.PI * u) * 1.25;
+    actor.moving = true;
+    actor.yaw = Math.atan2(r.toX - r.fromX, r.toZ - r.fromZ);
+  } else {
+    // The wheel: a smooth rise, a turn at the top, a smooth landing.
+    const lift = Math.sin(Math.PI * Math.min(1, u * 1.05));
+    actor.x = r.x;
+    actor.z = r.z;
+    actor.y = lift * (GIMMICK.park.rideLift || 4.6);
+    actor.moving = false;
+  }
+  if (u >= 1) {
+    actor.ride = null;
+    actor.y = 0;
+    if (r.kind === 'coaster') {
+      actor.x = r.toX;
+      actor.z = r.toZ;
+    }
+    actor.stairLock = 0.4;
+    // Nobody camps the ride: a body that just got off walks a moment before it
+    // can board the next one (and the coaster does not ping-pong between its
+    // two stations).
+    actor.rideCooldown = r.kind === 'coaster' ? 2.5 : 3;
+    resetAiPath(actor);
+    emit(match, 'rideEnd', { seat: actor.seat, kind: r.kind });
+  }
+}
+
 function stepDoors(match, actor, gim) {
   const g = match.stage.gimmick;
   if (!g || g.kind !== 'school' || !gim || !gim.shut) return;
@@ -830,7 +1051,7 @@ function stepDoors(match, actor, gim) {
     const dz = actor.z - door.z;
     const push = Math.sign(dz || (actor.z > 0 ? 1 : -1));
     actor.z = door.z + push * (door.d / 2 + ACTOR.radius + 0.05);
-    actor.path = null;
+    resetAiPath(actor);
   }
 }
 

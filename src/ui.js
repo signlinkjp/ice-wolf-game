@@ -10,6 +10,7 @@ import { t, languageName, LANG_ORDER, STAMP_IDS, stampText } from './i18n.js';
 import { APP, MATCH, TEXT_SIZES } from './config.js';
 import { STAGES } from './data/stages.js';
 import { floorMapData } from './core/hud-map.js';
+import { canTransform } from './core/rules.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -109,7 +110,6 @@ export class UI {
     click('exitBtn', () => this.openExitSheet());
     click('camBtn', () => this.h.onCamera());
     click('floorBtn', () => this.h.onFloor());
-    click('stampBtn', () => this.toggleStamps());
     click('specPrev', () => this.h.onSpectate(-1));
     click('specNext', () => this.h.onSpectate(1));
     click('skipOpening', () => this.h.onSkipOpening());
@@ -143,8 +143,29 @@ export class UI {
       el.addEventListener('lostpointercapture', end);
     };
     hold('actionBtn', 'action');
-    click('wolfBtn', () => this.h.onWolf());
-    click('infectBtn', () => this.h.onInfect());
+    // Build 41: 変身 / 指名 / スタンプ answer on pointerdown. Waiting for a
+    // click meant a slightly long press or a thumb that slid a few pixels could
+    // end with no transform at all — the button looked pressed and did nothing.
+    const tap = (id, fn) => {
+      const el = $(id);
+      if (!el) return;
+      let done = false;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        done = true;
+        fn(e);
+      });
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (done) { done = false; return; }
+        fn(e);
+      });
+    };
+    tap('wolfBtn', () => this.h.onWolf());
+    tap('infectBtn', () => this.h.onInfect());
+    tap('stampBtn', () => this.toggleStamps());
 
     this.el.sheet.addEventListener('click', (e) => {
       if (e.target === this.el.sheet) this.closeSheet();
@@ -800,12 +821,16 @@ export class UI {
     this.el.floorBtn.textContent = `${player.floor}F`;
 
     // Wolf button: only a werewolf transforms. The master wolf is a wolf from
-    // the first frame to the last and has nothing to press (Build 38).
-    const canTransform = role === 'werewolf';
-    this.el.wolfBtn.classList.toggle('hidden', !canTransform);
-    if (canTransform) {
-      const cooling = player.wolfCooldown / 10;
+    // the first frame to the last and has nothing to press (Build 38). The
+    // rules own the answer, so the button and the rules can never disagree.
+    const canWolf = canTransform(player);
+    const showWolf = role === 'werewolf';
+    this.el.wolfBtn.classList.toggle('hidden', !showWolf);
+    if (showWolf) {
+      const cooling = Math.min(1, Math.max(0, player.wolfCooldown / 10));
       this.el.wolfCool.style.setProperty('--cool', `${Math.round(cooling * 100)}%`);
+      this.el.wolfBtn.classList.toggle('ready', canWolf);
+      this.el.wolfBtn.classList.toggle('cooling', !canWolf && player.wolfCooldown > 0);
       this.el.wolfLabel.textContent = t(player.form === 'human' ? 'action.transform' : 'action.wolf');
     }
     const canInfect = role === 'firstWolf' && !match.infectionUsed;
@@ -859,7 +884,7 @@ export class UI {
     }
     if (!best) {
       for (const s of match.switches) {
-        if (s.active || s.floor !== p.floor) continue;
+        if (s.active || s.triggered || s.floor !== p.floor) continue;
         const d = Math.hypot(s.x - p.x, s.z - p.z);
         if (d <= 2.0 && (!best || d < best.d)) best = { kind: 'switch', d };
       }
@@ -946,9 +971,23 @@ export class UI {
 
   hintFor(match) {
     const p = match.actors[0];
+    const gim = match.lastGimmick;
+    // Build 41: the stage's own beat is the most useful thing on the screen.
+    if (gim) {
+      if (gim.whiteout) return t('fx.whiteout');
+      if (gim.whiteoutWarn) return t('fx.whiteoutWarn');
+      if (gim.kind === 'space') {
+        if (gim.flight) return t('fx.spaceFlight');
+        if (gim.space) return t('fx.spaceSlow');
+        if (gim.earth) return t('fx.spaceEarth');
+      }
+      if (gim.kind === 'aquarium' && gim.school) return t(`fx.sea-${gim.schoolKind}`);
+    }
+    if (p.ride) {
+      return t(p.ride.kind === 'coaster' ? 'fx.coaster' : 'fx.ferris', { n: Math.max(1, Math.ceil(p.ride.dur - p.ride.t)) });
+    }
     if (p.state === 'frozen') return t('hud.hintFrozen');
     // The classroom shutter is news for everyone on that floor.
-    const gim = match.lastGimmick;
     if (gim && gim.kind === 'school' && gim.shut) {
       return t('fx.schoolDoors', { n: Math.max(1, Math.ceil(gim.countdown || 0)) });
     }

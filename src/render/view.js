@@ -197,6 +197,7 @@ export class View {
     const stageChanged = !this.stageView || this.stageView.stage.id !== stage.id;
     this.clearStage();
     if (stageChanged) clearTextureCache();
+    this.moodKey = '';
     const view = buildStage(stage);
     this.scene.add(view.group);
     decorateZones(view, stage);
@@ -717,10 +718,67 @@ export class View {
   }
 
   render(dt) {
+    const gim = this.lastGim;
+    // Build 41: the lodge whiteout hides the rink (stage3d keeps names, warps,
+    // stairs and waiting switches) and the park rides lift a body out of view.
+    if (this.stageView) this.stageView.setWhiteout?.(Boolean(gim && gim.whiteout));
+    this.applyMood(gim);
     if (this.stageView) this.stageView.update(dt, this.lastMatch || null, this.lastGim || null, this.camera);
+    if (gim && gim.whiteout) {
+      // Nobody's body is visible; the name plates above them are.
+      for (const [, view] of this.actors) {
+        if (view.body) view.body.visible = false;
+        if (view.ice) view.ice.visible = false;
+        if (view.shadow) view.shadow.visible = false;
+        if (view.ring) view.ring.visible = false;
+        if (view.wolfRing) view.wolfRing.visible = false;
+      }
+    }
     this.stageView?.fadeLabels?.(this.camera);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Build 41: the sky and the light follow the beat — white in the lodge
+   * whiteout, a dark starfield in space, a hard bright sun during the flight.
+   */
+  applyMood(gim) {
+    const palette = this.stageView?.stage?.palette;
+    if (!palette) return;
+    const kind = gim ? gim.kind : '';
+    const white = kind === 'lodge' && Boolean(gim.whiteout);
+    const phase = kind === 'space' ? gim.phaseName : '';
+    const key = `${palette.sky}|${white}|${phase}`;
+    if (key === this.moodKey) return;
+    this.moodKey = key;
+    if (white) {
+      this.scene.background = skyTexture('#ffffff', '#ffffff');
+      this.scene.fog = new THREE.Fog('#ffffff', 2.5, 16);
+      this.hemi.intensity = 1.5;
+      this.sun.intensity = 0.6;
+      this.renderer.toneMappingExposure = 1.25;
+      return;
+    }
+    this.scene.background = skyTexture(palette.sky, palette.cap);
+    this.scene.fog = new THREE.Fog(palette.fog, palette.fogNear, palette.fogFar);
+    this.hemi.color.set(palette.hemiSky);
+    this.hemi.intensity = 1.05;
+    this.sun.color.set(palette.sun);
+    this.sun.intensity = 2.2;
+    this.renderer.toneMappingExposure = palette.exposure || 1.05;
+    if (phase === 'space') {
+      this.scene.fog = new THREE.Fog('#050a1c', 18, 78);
+      this.hemi.color.set('#4a5aa0');
+      this.hemi.intensity = 0.8;
+      this.sun.color.set('#8fb4ff');
+      this.sun.intensity = 1.4;
+      this.renderer.toneMappingExposure = 1.0;
+    } else if (phase === 'flight') {
+      this.hemi.intensity = 1.2;
+      this.sun.intensity = 2.7;
+      this.renderer.toneMappingExposure = 1.16;
+    }
   }
 
   shakeCamera(amount = 0.35) {

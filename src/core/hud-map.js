@@ -11,7 +11,7 @@ export function floorMapData(match) {
   const add = (a, kind) => markers.push({ x: a.x, z: a.z, kind });
   for (const s of match.stage.stairs.filter(here)) add(s, 'stair');
   for (const w of match.stage.warps.filter(here)) add(w, 'warp');
-  for (const s of match.switches.filter(here)) if (!s.active) add(s, 'switch');
+  for (const s of match.switches.filter(here)) if (!s.active && !s.triggered) add(s, 'switch');
   for (const g of match.gates.filter(here)) add(g, g.open ? 'gateOpen' : 'gateClosed');
   // Preserve the old radar's public frozen-actor information only.
   for (const a of match.actors) {

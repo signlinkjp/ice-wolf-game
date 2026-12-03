@@ -76,6 +76,19 @@ function signSprite(text, { color = '#ffffff', background = 'rgba(12,28,52,0.84)
   return sprite;
 }
 
+/**
+ * A label that never changes (EXIT, 1F, the floor numbers) is drawn once and
+ * reused. Build 40 drew a fresh canvas for every one of them on every stage
+ * build; a match rebuilds the stage, so those textures piled up until the
+ * software renderer ran out of shader programs.
+ */
+const labelCache = new Map();
+function cachedLabel(text, color, background) {
+  const key = `${text}|${color}|${background}`;
+  if (!labelCache.has(key)) labelCache.set(key, labelTexture(text, color, background));
+  return labelCache.get(key);
+}
+
 /** A sign that knows how to rewrite itself when the language changes. */
 function makeSign(parent, key, params, y, opts = {}) {
   const sprite = signSprite(t(key, params), opts);
@@ -159,7 +172,7 @@ function makeFloors(stage) {
       const label = new THREE.Mesh(
         new THREE.PlaneGeometry(6.4, 3.2),
         new THREE.MeshBasicMaterial({
-          map: labelTexture(`${floor}F`, 'rgba(255,255,255,0.92)', 'rgba(8,26,46,0.22)'),
+          map: cachedLabel(`${floor}F`, 'rgba(255,255,255,0.92)', 'rgba(8,26,46,0.22)'),
           transparent: true,
           opacity: 0.28,
           depthWrite: false,
@@ -196,6 +209,20 @@ function makeWalls(stage) {
   // is what makes a blocky room read at a glance. Outer walls own theirs so the
   // camera can fade the line together with the wall.
   const edgeMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 });
+  // Build 41: one cap material and one pillar material for the whole stage.
+  // Build 40 created them per wall; with the maze and the classrooms adding
+  // sixty walls a match, that leaked enough shader programs to break the
+  // software renderer in the browser test.
+  const capMat = standard({
+    map: capTex,
+    color: '#ffffff',
+    roughness: 0.92,
+    emissive: stage.palette.cap,
+    emissiveIntensity: 0.22,
+  });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: stage.palette.accent, roughness: 0.6 });
+  pillarMats.push(pillarMat);
+  const stripeMat = new THREE.MeshBasicMaterial({ color: stage.palette.accent });
 
   for (const floor of [1, 2]) {
     for (const w of wallsForFloor(stage, floor)) {
@@ -212,13 +239,6 @@ function makeWalls(stage) {
           roughness: 0.82,
         })
         : innerMat;
-      const capMat = standard({
-        map: capTex,
-        color: '#ffffff',
-        roughness: 0.92,
-        emissive: stage.palette.cap,
-        emissiveIntensity: 0.22,
-      });
       const mesh = box(w.w, h, w.d, wallMat);
       mesh.position.set(w.x, h / 2, w.z);
       group.add(mesh);
@@ -235,11 +255,9 @@ function makeWalls(stage) {
       edge.position.set(w.x, h + 0.23, w.z);
       group.add(edge);
 
-      if (Math.max(w.w, w.d) > 4) {
+      if (along > 4) {
         // Pilasters give long walls a rhythm instead of one flat slab.
         const count = Math.max(2, Math.floor(along / 4));
-        const pillarMat = new THREE.MeshStandardMaterial({ color: stage.palette.accent, roughness: 0.6 });
-        pillarMats.push(pillarMat);
         for (let i = 1; i < count; i += 1) {
           const k = i / count;
           const pillar = box(w.w > w.d ? 0.34 : w.w + 0.2, h * 0.82, w.w > w.d ? w.d + 0.2 : 0.34, pillarMat, { cast: false });
@@ -256,7 +274,7 @@ function makeWalls(stage) {
         const plinth = box(w.w + 0.08, 0.3, w.d + 0.08, sideMat);
         plinth.position.set(w.x, 0.15, w.z);
         group.add(plinth);
-        const stripe = box(w.w + 0.1, 0.14, w.d + 0.1, new THREE.MeshBasicMaterial({ color: stage.palette.accent }));
+        const stripe = box(w.w + 0.1, 0.14, w.d + 0.1, stripeMat);
         stripe.position.set(w.x, h - 0.35, w.z);
         group.add(stripe);
       }
@@ -504,12 +522,12 @@ function makeWarps(stage) {
 /* Switches                                                            */
 /* ------------------------------------------------------------------ */
 
-function makeSwitch(stage, spot, labels) {
+function makeSwitch(stage, spot, labels, shared) {
   const group = new THREE.Group();
   // A dark bronze plinth and a gold ring lift the switch off the white ice.
   const plinth = new THREE.Mesh(
     new THREE.CylinderGeometry(1.02, 1.12, 0.18, 22),
-    standard({ color: MARK.bronzeDark, roughness: 0.42, metalness: 0.55 }),
+    shared.plinth,
   );
   plinth.position.y = 0.09;
   const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.08, 8, 32), glow(MARK.gold, 0.92));
@@ -521,7 +539,7 @@ function makeSwitch(stage, spot, labels) {
   // Thick pillar with a warm rim, not a thin cyan stick.
   const pillar = new THREE.Mesh(
     new THREE.CylinderGeometry(0.35, 0.42, 1.05, 14),
-    standard({ color: MARK.bronze, roughness: 0.4, metalness: 0.6 }),
+    shared.pillar,
   );
   pillar.position.y = 0.72;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 8, 20), glow(MARK.goldBright, 0.85));
@@ -529,7 +547,7 @@ function makeSwitch(stage, spot, labels) {
   rim.position.y = 0.3;
   const collar = new THREE.Mesh(
     new THREE.CylinderGeometry(0.46, 0.46, 0.16, 16),
-    standard({ color: '#8a5c12', metalness: 0.5, roughness: 0.4 }),
+    shared.collar,
   );
   collar.position.y = 1.26;
   // The big amber lamp and its halo: findable across the hall.
@@ -569,8 +587,8 @@ function makeSwitch(stage, spot, labels) {
 
 function makeGate(stage, gate) {
   const group = new THREE.Group();
-  const exitClosed = labelTexture('EXIT', '#ffffff', 'rgba(206,44,22,0.96)');
-  const exitOpen = labelTexture('EXIT', '#06301f', 'rgba(70,255,166,0.96)');
+  const exitClosed = cachedLabel('EXIT', '#ffffff', 'rgba(206,44,22,0.96)');
+  const exitOpen = cachedLabel('EXIT', '#06301f', 'rgba(70,255,166,0.96)');
   const frameMat = standard({ color: MARK.ink, roughness: 0.35, metalness: 0.6 });
   const trimMat = new THREE.MeshBasicMaterial({ color: MARK.goldBright });
   const doorMat = new THREE.MeshStandardMaterial({
@@ -597,7 +615,7 @@ function makeGate(stage, gate) {
   const door = box(side - 0.5, 3.0, 0.2, doorMat);
   door.position.y = 1.55;
   // The EXIT plate, on both faces, so the way out is named from either side.
-  const signMat = new THREE.MeshBasicMaterial({ map: labelTexture('EXIT', '#ffffff', 'rgba(206,44,22,0.96)'), transparent: true });
+  const signMat = new THREE.MeshBasicMaterial({ map: cachedLabel('EXIT', '#ffffff', 'rgba(206,44,22,0.96)'), transparent: true });
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.8), signMat);
   sign.position.set(0, 3.45, 0.52);
   const signBack = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.8), signMat.clone());
@@ -879,12 +897,85 @@ function makeWeather(stage) {
 /* Stage shows: the gimmick made visible                                */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Build 41: the aquarium's big fish. They swim between the camera and the rink,
+ * close enough to fill the screen, so for a few seconds the view is water and
+ * bodies instead of ice and bodies. Three species take turns.
+ */
+function makeSeaPod() {
+  const group = new THREE.Group();
+  group.matrixAutoUpdate = true;
+  const dark = () => new THREE.MeshBasicMaterial({ color: '#06222f', transparent: true, opacity: 0.94 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: '#9ff2ff', transparent: true, opacity: 0.35 });
+
+  // A whale: an enormous body with a long fluke and two fins.
+  const whale = new THREE.Group();
+  {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(2.6, 18, 12), dark());
+    body.scale.set(2.1, 0.82, 1.0);
+    const fluke = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.6, 4), dark());
+    fluke.rotation.z = Math.PI / 2;
+    fluke.position.set(-6.4, 0, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1.9, 14, 10), dark());
+    head.position.set(3.9, -0.1, 0);
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.6, 3), dark());
+      fin.rotation.z = side * 0.9;
+      fin.position.set(-0.4, -0.6, side * 2.2);
+      whale.add(fin);
+    }
+    whale.add(body, fluke, head);
+  }
+  whale.visible = false;
+  group.add(whale);
+
+  // A run of sharks, in a loose diagonal line.
+  const sharks = [];
+  for (let i = 0; i < 9; i += 1) {
+    const shark = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.8, 6), dark());
+    body.rotation.z = Math.PI / 2;
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.9, 3), dark());
+    fin.position.set(0, 0.55, 0);
+    fin.rotation.x = 0.4;
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.0, 4), dark());
+    tail.position.set(-1.6, 0, 0);
+    tail.rotation.z = -Math.PI / 2;
+    shark.add(body, fin, tail);
+    shark.userData.phase = i * 0.7;
+    shark.visible = false;
+    group.add(shark);
+    sharks.push(shark);
+  }
+
+  // A wall of sardines.
+  const COUNT = 220;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(COUNT * 3);
+  const seed = new Float32Array(COUNT);
+  for (let i = 0; i < COUNT; i += 1) {
+    pos[i * 3] = (Math.random() - 0.5) * 17;
+    pos[i * 3 + 1] = (Math.random() - 0.5) * 7;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 3;
+    seed[i] = Math.random() * Math.PI * 2;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const sardines = new THREE.Points(
+    geo,
+    new THREE.PointsMaterial({ color: '#0b2b3a', size: 0.34, transparent: true, opacity: 0.9, depthWrite: false }),
+  );
+  sardines.visible = false;
+  group.add(sardines);
+
+  return { group, whale, sharks, sardines, seeds: seed, glowMat, t: 0, kind: '' };
+}
+
 function makeShow(stage) {
   const group = new THREE.Group();
   const accent = stage.palette.accent;
   const accent2 = stage.palette.accent2;
   const g = stage.gimmick;
-  const show = { group, update: () => {}, manta: null, floats: [], beacon: [], rings: [] };
+  const show = { group, update: () => {}, manta: null, floats: [], beacon: [], rings: [], pod: null, rides: [] };
   if (!g) return show;
 
   if (g.kind === 'aquarium') {
@@ -914,7 +1005,10 @@ function makeShow(stage) {
     manta.position.set(HALL_CENTRE_LOCAL(1) - 20, 3.4, 0);
     group.add(manta);
     show.manta = manta;
-    show.update = (dt, gim, now) => {
+    const pod = makeSeaPod();
+    group.add(pod.group);
+    show.pod = pod;
+    show.update = (dt, gim, now, match, camera) => {
       const on = Boolean(gim && gim.manta);
       manta.visible = on || (gim && gim.kind === 'aquarium');
       const time = now / 1000;
@@ -932,6 +1026,53 @@ function makeShow(stage) {
           group.add(b);
           setTimeout(() => group.remove(b), 1600);
         }
+      }
+
+      // ---- the school of big fish (Build 41) ----
+      const schoolOn = Boolean(gim && gim.school);
+      const kind = (gim && gim.schoolKind) || 'whale';
+      pod.group.visible = schoolOn && Boolean(camera);
+      if (!pod.group.visible) {
+        pod.t = 0;
+        pod.kind = '';
+        return;
+      }
+      if (pod.kind !== kind) {
+        pod.kind = kind;
+        pod.t = 0;
+        pod.whale.visible = kind === 'whale';
+        for (const s of pod.sharks) s.visible = kind === 'sharks';
+        pod.sardines.visible = kind === 'sardines';
+      }
+      pod.t = Math.min(1, pod.t + dt / 5.2);
+      // The pod swims between the lens and the rink: anchored to the camera, it
+      // darkens the view for a few seconds wherever the player looks.
+      pod.group.position.copy(camera.position);
+      pod.group.quaternion.copy(camera.quaternion);
+      const p = pod.t;
+      if (kind === 'whale') {
+        pod.whale.position.set(-11 + p * 22, Math.sin(p * Math.PI) * 1.2 - 0.2, -7.6);
+        pod.whale.scale.setScalar(1.15);
+        pod.whale.rotation.set(0.1, -Math.PI / 2, Math.sin(p * 9) * 0.08);
+      } else if (kind === 'sharks') {
+        for (const s of pod.sharks) {
+          const q = Math.min(1, p * 1.15 + s.userData.phase * 0.04);
+          s.position.set(-10 + q * 20, -0.5 + Math.sin(q * 8 + s.userData.phase) * 0.8, -6.4 - (s.userData.phase % 1) * 1.8);
+          s.scale.setScalar(1.15);
+          s.rotation.set(0, -Math.PI / 2, Math.sin(q * 12 + s.userData.phase) * 0.2);
+        }
+      } else {
+        const arr = pod.sardines.geometry.attributes.position.array;
+        const count = pod.sardines.geometry.attributes.position.count;
+        for (let i = 0; i < count; i += 1) {
+          const k = i * 3;
+          arr[k + 1] = Math.sin(time * 3 + pod.seeds[i]) * 0.9;
+          arr[k + 2] = Math.cos(time * 2 + pod.seeds[i]) * 0.7;
+        }
+        pod.sardines.geometry.attributes.position.needsUpdate = true;
+        pod.sardines.position.set(-9 + p * 18, -0.4, -5.8);
+        pod.sardines.rotation.y = Math.PI / 2;
+        pod.sardines.rotation.z = Math.sin(p * 4) * 0.1;
       }
     };
     return show;
@@ -963,7 +1104,85 @@ function makeShow(stage) {
       group.add(cart);
       show.floats.push({ cart, spot, phase: i * 1.7 });
     });
-    show.update = (dt, gim, now) => {
+
+    /* ---- the two rides (Build 41) ---------------------------------- */
+    // A real wheel the player can ride, and the coaster's two stations. The
+    // wheel is the tall landmark of the stage; the stations are lit gates whose
+    // colour shows which one is running.
+    const wheelRig = { group: null, wheel: null, cabins: [], at: null };
+    const stations = [];
+    for (const a of stage.attractions || []) {
+      if (a.kind === 'ferris') {
+        const rig = new THREE.Group();
+        const legs = [];
+        for (const sx of [-1, 1]) {
+          const leg = box(0.45, 6.4, 0.45, standard({ color: '#b9c6d8', metalness: 0.4, roughness: 0.4 }));
+          leg.position.set(sx * 1.5, 3.2, 0);
+          leg.rotation.z = -sx * 0.16;
+          legs.push(leg);
+          rig.add(leg);
+        }
+        const wheel = new THREE.Group();
+        for (const z of [-0.55, 0.55]) {
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(5.0, 0.16, 8, 44), glow(accent2, 0.9));
+          rim.position.z = z;
+          wheel.add(rim);
+          const rim2 = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.1, 8, 36), standard({ color: '#ffe9a8' }));
+          rim2.position.z = z;
+          wheel.add(rim2);
+        }
+        const cabins = [];
+        for (let i = 0; i < 10; i += 1) {
+          const angle = (i / 10) * Math.PI * 2;
+          const cabin = new THREE.Mesh(
+            new THREE.BoxGeometry(1.1, 0.9, 1.2),
+            standard({ color: i % 2 ? accent : accent2, roughness: 0.55 }),
+          );
+          cabin.position.set(Math.cos(angle) * 5.0, Math.sin(angle) * 5.0, 0);
+          wheel.add(cabin);
+          cabins.push(cabin);
+          for (const z of [-0.55, 0.55]) {
+            const spoke = box(0.08, 10, 0.08, standard({ color: '#e0e6f0' }));
+            spoke.rotation.z = angle;
+            spoke.position.z = z;
+            wheel.add(spoke);
+          }
+        }
+        wheel.position.y = 6.6;
+        rig.add(wheel);
+        const lamp = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 6, 26), glow(accent, 0.9));
+        lamp.rotation.x = -Math.PI / 2;
+        lamp.position.y = 0.12;
+        rig.add(lamp);
+        rig.position.set(a.x, 0, a.z);
+        group.add(rig);
+        wheelRig.group = rig;
+        wheelRig.wheel = wheel;
+        wheelRig.cabins = cabins;
+        wheelRig.at = a;
+      } else {
+        const st = new THREE.Group();
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.18, 8, 30, Math.PI), glow(accent, 0.85));
+        arch.position.y = 2.4;
+        const rails = [];
+        for (const sx of [-1, 1]) {
+          const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3.0, 8), standard({ color: '#e8eef8', metalness: 0.5, roughness: 0.35 }));
+          rail.position.set(sx * 2.0, 1.5, 0);
+          rails.push(rail);
+          st.add(rail);
+        }
+        const pad = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.7, 30), glow(accent2, 0.6));
+        pad.rotation.x = -Math.PI / 2;
+        pad.position.y = 0.03;
+        st.add(arch, pad);
+        st.position.set(a.x, 0, a.z);
+        group.add(st);
+        stations.push({ group: st, arch, pad, at: a });
+      }
+    }
+    show.rides = { wheel: wheelRig, stations };
+
+    show.update = (dt, gim, now, match) => {
       const on = Boolean(gim && gim.parade);
       const time = now / 1000;
       for (const f of show.floats) {
@@ -972,6 +1191,21 @@ function makeShow(stage) {
         f.cart.position.x = f.spot.x + drift;
         f.cart.position.y = on ? Math.abs(Math.sin(time * 5 + f.phase)) * 0.14 : 0;
         f.cart.rotation.y = on ? Math.cos(time * 0.9 + f.phase) * 0.2 : 0;
+      }
+      const riders = (match && match.actors ? match.actors : []).filter((a) => a.ride);
+      const onWheel = riders.some((a) => a.ride.kind === 'ferris');
+      const onTrack = riders.find((a) => a.ride.kind === 'coaster');
+      if (show.rides.wheel.wheel) {
+        show.rides.wheel.wheel.rotation.z -= dt * (onWheel ? 1.5 : 0.22);
+        show.rides.wheel.wheel.rotation.z %= Math.PI * 2;
+        for (const c of show.rides.wheel.cabins) c.rotation.z = -show.rides.wheel.wheel.rotation.z;
+      }
+      for (const st of show.rides.stations) {
+        const busy = onTrack && onTrack.ride.floor === st.at.floor
+          && Math.hypot((onTrack.ride.fromX ?? 0) - st.at.x, (onTrack.ride.fromZ ?? 0) - st.at.z) < 6;
+        st.arch.material.color.set(busy ? '#ffffff' : accent);
+        st.pad.material.opacity = busy ? 0.95 : 0.45 + Math.sin(time * 3) * 0.12;
+        st.arch.scale.setScalar(busy ? 1.08 : 1);
       }
     };
     return show;
@@ -1389,18 +1623,62 @@ function makeAmbience(stage) {
       group.add(rock);
       rocks.push({ mesh: rock, phase: i * 1.1, baseY: rock.position.y });
     }
+    // Build 41: the journey is visible. A planet sits in the sky — blue-green
+    // while the ship is back at Earth, grey while it is out in space — and the
+    // flight phase throws star streaks past the lens.
+    const planet = new THREE.Mesh(
+      new THREE.SphereGeometry(16, 24, 18),
+      new THREE.MeshBasicMaterial({ color: '#2f6fd0', transparent: true, opacity: 0.55, depthWrite: false }),
+    );
+    planet.position.set(centre2.x + 40, 26, -60);
+    group.add(planet);
+    const streakCount = 120;
+    const streakGeo = new THREE.BufferGeometry();
+    const streakPos = new Float32Array(streakCount * 6);
+    for (let i = 0; i < streakCount; i += 1) {
+      const x = (Math.random() - 0.5) * 90;
+      const y = Math.random() * 22;
+      const z = -40 + Math.random() * 60;
+      streakPos[i * 6] = x; streakPos[i * 6 + 1] = y; streakPos[i * 6 + 2] = z;
+      streakPos[i * 6 + 3] = x + 2.6; streakPos[i * 6 + 4] = y; streakPos[i * 6 + 5] = z;
+    }
+    streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+    const streaks = new THREE.LineSegments(
+      streakGeo,
+      new THREE.LineBasicMaterial({ color: '#dfe9ff', transparent: true, opacity: 0 }),
+    );
+    group.add(streaks);
+    skyMeshes.push(planet, streaks);
     update = (dt, gim, now) => {
       const time = now / 1000;
-      const gravity = Boolean(gim && (gim.gravity || gim.warn));
+      const space = Boolean(gim && gim.space);
+      const flight = Boolean(gim && gim.flight);
       for (const g of gates) {
-        g.ring.rotation.z += dt * 0.5;
-        g.inner.rotation.z -= dt * 0.9;
-        g.glowDisc.material.color.set(gravity ? '#ff4d6d' : stage.palette.accent);
-        g.glowDisc.material.opacity = gravity ? 0.2 + Math.sin(time * 6) * 0.08 : 0.1;
+        g.ring.rotation.z += dt * (flight ? 1.6 : space ? 0.18 : 0.5);
+        g.inner.rotation.z -= dt * (flight ? 2.4 : space ? 0.3 : 0.9);
+        g.glowDisc.material.color.set(space ? '#7a6bff' : flight ? '#ffd166' : stage.palette.accent);
+        g.glowDisc.material.opacity = space ? 0.26 + Math.sin(time * 4) * 0.08 : flight ? 0.3 : 0.1;
       }
       for (const r of rocks) {
-        r.mesh.rotation.y += dt * 0.3;
-        r.mesh.position.y = r.baseY + Math.sin(time * 0.6 + r.phase) * 0.4;
+        r.mesh.rotation.y += dt * (flight ? 1.1 : 0.3);
+        r.mesh.position.y = r.baseY + Math.sin(time * (flight ? 1.6 : 0.5) + r.phase) * (flight ? 1.1 : 0.4);
+      }
+      planet.material.color.set(space ? '#6b7590' : '#2f6fd0');
+      planet.material.opacity = space ? 0.35 : 0.5;
+      planet.visible = true;
+      streaks.material.opacity = flight ? 0.35 + Math.sin(time * 9) * 0.12 : 0;
+      if (flight) {
+        const arr = streakGeo.attributes.position.array;
+        for (let i = 0; i < streakCount; i += 1) {
+          const k = i * 6;
+          arr[k] -= dt * 26;
+          arr[k + 3] -= dt * 26;
+          if (arr[k] < -46) {
+            const x = 40 + Math.random() * 10;
+            arr[k] = x + 2.6; arr[k + 3] = x;
+          }
+        }
+        streakGeo.attributes.position.needsUpdate = true;
       }
     };
     return { group, update, skyMeshes };
@@ -1421,7 +1699,8 @@ function occluderOf(object3d, x, z, hw, hd, h) {
 
 export function buildStage(stage) {
   const group = new THREE.Group();
-  group.add(makeFloors(stage));
+  const floors = makeFloors(stage);
+  group.add(floors);
   const walls = makeWalls(stage);
   group.add(walls.group);
   const ridge = makeRidge(stage);
@@ -1437,8 +1716,15 @@ export function buildStage(stage) {
 
   const labels = [...stairs.labels, ...warps.labels];
   const switchMeshes = [];
+  // The parts of a switch that never change colour are shared by all thirteen
+  // of them (Build 41): a stage build used to create ten materials per switch.
+  const switchShared = {
+    plinth: standard({ color: MARK.bronzeDark, roughness: 0.42, metalness: 0.55 }),
+    pillar: standard({ color: MARK.bronze, roughness: 0.4, metalness: 0.6 }),
+    collar: standard({ color: '#8a5c12', metalness: 0.5, roughness: 0.4 }),
+  };
   for (const spot of stage.switchSpots) {
-    const s = makeSwitch(stage, spot, labels);
+    const s = makeSwitch(stage, spot, labels, switchShared);
     group.add(s.group);
     switchMeshes.push(s);
   }
@@ -1505,17 +1791,20 @@ export function buildStage(stage) {
 
   // Hall signs: 1F hangs in the west hall, 2F in the east one, near the north
   // wall so they never sit in the middle of a chase.
+  const hallSigns = [];
   for (const floor of [1, 2]) {
     const r = floorRects(stage, floor)[0];
     if (!r) continue;
-    labels.push(makeSign(group, 'sign.hall', { f: floor }, 3.6, {
+    const sign = makeSign(group, 'sign.hall', { f: floor }, 3.6, {
       x: r.x,
       z: r.z - r.d / 2 + 1.4,
       background: 'rgba(12,52,80,0.86)',
       color: '#f2fdff',
       w: 3.2,
       h: 1.2,
-    }));
+    });
+    labels.push(sign);
+    hallSigns.push(sign);
   }
 
   for (const s of shutters) occluders.push({ solid: s.solid });
@@ -1524,12 +1813,39 @@ export function buildStage(stage) {
   group.add(decals);
   const gravityRings = [];
   const weather = makeWeather(stage);
+  // Build 41: the weather was built but never added to the scene, so no stage
+  // actually snowed. It hangs under the stage group now.
+  group.add(weather.points);
+
+  // Build 41: the lodge whiteout. Everything of the rink goes away except the
+  // things that still have to be readable: names (the actor labels), the warps,
+  // the stairs and the switches that are still waiting.
+  const whiteoutHide = [
+    floors,
+    walls.group,
+    ridge.group,
+    ambience.group,
+    pads.group,
+    weather.points,
+    show.group,
+    decals,
+    ...props,
+    ...gateMeshes.map((m) => m.group),
+    ...shutters.map((s) => s.frame),
+  ];
+  let whiteout = false;
+  const setWhiteout = (on) => {
+    if (on === whiteout) return;
+    whiteout = on;
+    for (const o of whiteoutHide) o.visible = !on;
+    for (const s of hallSigns) s.sprite.visible = !on;
+  };
 
   const update = (dt, match, gim, camera) => {
     pads.update(dt);
     warps.update(dt);
     weather.update(dt);
-    show.update(dt, gim, performance.now(), match);
+    show.update(dt, gim, performance.now(), match, camera);
     for (const p of props) {
       if (p.userData.spin) p.userData.spin.rotation.z += dt * 0.6;
       if (p.userData.float) p.userData.float.position.y = 3.4 + Math.sin(performance.now() / 900) * 0.25;
@@ -1544,8 +1860,10 @@ export function buildStage(stage) {
       const now = performance.now();
       for (const m of switchMeshes) {
         const sw = bySpot.get(`${m.spot.x.toFixed(2)}|${m.spot.z.toFixed(2)}`);
-        m.group.visible = Boolean(sw);
-        if (!sw) continue;
+        // Build 41: a switch that has been worked (or a decoy that has been
+        // found out) is gone from the ice, the map and the signs.
+        m.group.visible = Boolean(sw) && !sw.active && !sw.triggered;
+        if (!m.group.visible || !sw) continue;
         const on = sw.active;
         const dead = sw.triggered;
         m.core.material.color.set(on ? MARK.emerald : dead ? '#8a8f99' : MARK.goldBright);
@@ -1661,6 +1979,8 @@ export function buildStage(stage) {
     labels,
     fadeLabels,
     refreshLabels,
+    setWhiteout,
+    whiteoutHide,
     ridge,
     stage,
   };

@@ -318,6 +318,10 @@ export const STAGES = [
       { type: 'crystal', floor: 2, ...HP(2, 12, 0) },
     ],
     gimmickKey: 'fx.gust',
+    // Build 41: the classic rink is ice under the skates. A little inertia on
+    // the push and a short drift when the stick is let go — the feel of the
+    // surface, never a loss of control.
+    extra: { slippery: true },
     // Build 38: the classic rink is never quiet. Every 18 s a blizzard gust
     // sweeps the halls for four seconds: the ice drifts underfoot, the aurora
     // brightens, and the snow comes in sideways.
@@ -588,6 +592,10 @@ export const STAGES = [
       HW(1, 0, 16, 1.2, 4),
       HW(1, 6, 5, 1.2, 3),
       HW(1, 6, -5, 1.2, 3),
+      // Build 41: two real classrooms, one per corner. Three walls and a
+      // doorway each, so the chime can shut a whole room with one shutter.
+      HW(1, -22, 18, 1, 8), HW(1, -14, 18, 1, 8), HW(1, -18, 22, 8, 1), HW(1, -20, 14, 4, 1),
+      HW(1, 6, -18, 1, 8), HW(1, 14, -18, 1, 8), HW(1, 10, -22, 8, 1), HW(1, 8, -14, 4, 1),
     ],
     f2: [
       HW(2, -12, -13, 1.2, 6),
@@ -599,6 +607,9 @@ export const STAGES = [
       HW(2, -4.5, 0, 3, 1.2),
       HW(2, 8, -10, 6, 1.2),
       HW(2, 14, 10, 6, 1.2),
+      // Build 41: two classrooms on 2F as well.
+      HW(2, -22, -20, 1, 8), HW(2, -14, -20, 1, 8), HW(2, -18, -24, 8, 1), HW(2, -20, -16, 4, 1),
+      HW(2, 11, 15, 1, 8), HW(2, 19, 15, 1, 8), HW(2, 15, 19, 8, 1), HW(2, 13, 11, 4, 1),
     ],
     props: [
       { type: 'desk', floor: 1, ...HP(1, -16, -8) },
@@ -614,6 +625,18 @@ export const STAGES = [
       doors: [
         { floor: 1, ...HP(1, 2, 0), w: 10.0, d: 1.0 },
         { floor: 2, ...HP(2, 18, -9.5), w: 7.0, d: 1.0 },
+        // Build 41: the four classroom doorways. Each one sits in the gap of
+        // its room's fourth wall, so shutting it closes a whole room.
+        { floor: 1, ...HP(1, -16, 14), w: 4.0, d: 1.0, room: '1A' },
+        { floor: 1, ...HP(1, 12, -14), w: 4.0, d: 1.0, room: '1B' },
+        { floor: 2, ...HP(2, -16, -16), w: 4.0, d: 1.0, room: '2A' },
+        { floor: 2, ...HP(2, 17, 11), w: 4.0, d: 1.0, room: '2B' },
+      ],
+      rooms: [
+        { id: '1A', floor: 1, ...HP(1, -18, 18), w: 8, d: 8 },
+        { id: '1B', floor: 1, ...HP(1, 10, -18), w: 8, d: 8 },
+        { id: '2A', floor: 2, ...HP(2, -18, -20), w: 8, d: 8 },
+        { id: '2B', floor: 2, ...HP(2, 15, 15), w: 8, d: 8 },
       ],
       cycle: { ...GIMMICK.school, kind: 'school' },
     }),

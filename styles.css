@@ -595,7 +595,16 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   text-shadow: 0 1px 3px rgba(4, 30, 50, 0.5);
   box-shadow: 0 6px 14px rgba(10, 50, 78, 0.2);
   backdrop-filter: blur(4px);
+  /* Build 41: the small buttons answer on the touch itself. Without this a
+     press that slid a couple of pixels, or lasted a moment, could end as a
+     cancelled click — the werewolf pressed 変身 and nothing happened. */
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
+.action.ready { box-shadow: 0 6px 18px rgba(255, 120, 140, 0.55), 0 0 0 3px rgba(255, 255, 255, 0.35) inset; }
+.action.cooling { filter: saturate(0.55) brightness(0.86); }
 .action.wolf {
   background: radial-gradient(circle at 42% 32%, rgba(255, 179, 189, 0.95), rgba(239, 71, 111, 0.9) 62%, rgba(181, 24, 58, 0.9));
   width: auto;
