@@ -34,6 +34,7 @@ import {
   isWalkable,
   pointInRect,
   randomPointOn,
+  openSpotFor,
   resolveMove,
 } from './geometry.js';
 import { randomLayout, rideAt, coasterEnd, insideMaze } from './layout.js';
@@ -237,6 +238,8 @@ export function createMatch(stage, settings, opts = {}) {
     seed,
     rng,
     stage: layout,
+    // Build 42: the doorways the school shutters are holding shut right now.
+    // Empty until the first chime; see syncShutDoors().
     baseStageId: stage.id,
     settings: {
       players,
@@ -706,6 +709,7 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
   const gim = gimmickPhase(match);
   match.lastGimmick = gim;
   const g = match.stage.gimmick;
+  syncShutDoors(match, gim);
 
   for (const actor of match.actors) {
     if (actor.out || actor.state === 'escaped') continue;
@@ -908,8 +912,49 @@ export function resetAiPath(actor) {
     actor.ai.goal = null;
     actor.ai.wp = 0;
     actor.ai.wander = null;
+    actor.ai.wanderKey = '';
     actor.ai.pathAt = 0;
   }
+}
+
+/**
+ * Build 42: the school's shutters are real to the body and to the nav grid.
+ *
+ * Until Build 41 the doorway was only pushed back after the fact: a CPU planned
+ * a route straight through a locked room, walked into the shutter, and ground
+ * against it for as long as its goal stayed put (the video of 12-03 shows two
+ * bodies doing exactly that). Blocking the cells and rebuilding the grid makes
+ * the AI plan around the room; it also means a body inside a sealed room simply
+ * has no route out until the shutter lifts, so it wanders inside instead of
+ * fighting the door.
+ */
+export function syncShutDoors(match, gim) {
+  const g = match.stage.gimmick;
+  const want = g && g.kind === 'school' && gim && gim.shut ? g.doors : null;
+  const now = want ? want.length : 0;
+  const had = match.stage.shutDoors ? match.stage.shutDoors.length : 0;
+  if (now === had) return;
+  match.stage.shutDoors = want ? want.map((d) => ({ ...d })) : [];
+  match.nav = null;
+}
+
+/**
+ * Does this body's own route carry it through a stair or warp right now?
+ *
+ * Build 42: a CPU only takes a zone its plan is taking. Before this, any CPU
+ * that brushed a mouth on its way somewhere else was carried across the map and
+ * had to walk all the way back — one body in the 12-03 tuning pass bounced
+ * between two stairwells every second for twenty seconds. The player keeps the
+ * simple rule: stand in the ring and it takes you.
+ */
+function aiTakesZone(actor) {
+  const ai = actor.ai;
+  if (!ai || !ai.path || ai.path.length < 2) return false;
+  const wp = Math.min(ai.wp || 0, ai.path.length - 1);
+  const here = ai.path[wp];
+  const next = ai.path[wp + 1];
+  if (!here || !next) return false;
+  return next.floor !== here.floor || Math.hypot(next.x - here.x, next.z - here.z) > 2.2;
 }
 
 /**
@@ -921,12 +966,14 @@ function stepStairs(match, actor) {
   for (const s of match.stage.stairs) {
     if (s.floor !== actor.floor) continue;
     if (Math.hypot(actor.x - s.x, actor.z - s.z) > 1.6) continue;
+    if (actor.isCPU && !aiTakesZone(actor)) continue;
     actor.floor = s.toFloor;
     actor.x = s.exitX;
     actor.z = s.exitZ;
     actor.climb = 0.45;
     actor.stairLock = 0.9;
     resetAiPath(actor);
+    if (actor.ai) actor.ai.travelAt = match.elapsed;
     actor.y = floorY(actor.floor);
     emit(match, 'stairs', { seat: actor.seat, to: actor.floor });
     return;
@@ -940,14 +987,32 @@ function stepWarps(match, actor) {
     (w) => w.floor === actor.floor && Math.hypot(actor.x - w.x, actor.z - w.z) <= PAD.radius * 0.7,
   );
   if (!warp) return;
+  if (actor.isCPU && !aiTakesZone(actor)) return;
+  // Build 42: the body comes out beside the far mouth, not on top of it. A body
+  // that landed on the mouth was carried back the moment its cooldown ran out.
+  const out = stepOffZone(match.stage, warp.floor, warp.toX, warp.toZ, PAD.radius * 0.7 + 0.4);
   actor.floor = warp.floor;
-  actor.x = warp.toX;
-  actor.z = warp.toZ;
+  actor.x = out.x;
+  actor.z = out.z;
   actor.warpCooldown = PAD.warpCooldown;
   actor.climb = 0.3;
   actor.stairLock = 0.5;
   resetAiPath(actor);
+  if (actor.ai) actor.ai.travelAt = match.elapsed;
   emit(match, 'warp', { seat: actor.seat, floor: actor.floor });
+}
+
+/** The nearest open metre just outside a zone, so an arrival is never inside it. */
+function stepOffZone(stage, floor, x, z, radius) {
+  for (let r = radius; r <= radius + 1.6; r += 0.3) {
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      const px = x + Math.cos(a) * r;
+      const pz = z + Math.sin(a) * r;
+      if (isWalkable(stage, floor, px, pz, ACTOR.radius)) return { x: px, z: pz };
+    }
+  }
+  return { x, z };
 }
 
 function stepPads(match, actor) {
@@ -1030,6 +1095,13 @@ function stepRide(match, actor, dt) {
     if (r.kind === 'coaster') {
       actor.x = r.toX;
       actor.z = r.toZ;
+    }
+    // Never leave a passenger inside geometry: a station is open ice, but a
+    // drift or a late shutter can still land the body on an edge.
+    if (!isWalkable(match.stage, actor.floor, actor.x, actor.z, ACTOR.radius)) {
+      const spot = openSpotFor(match.stage, { x: actor.x, z: actor.z, floor: actor.floor }, ACTOR.radius, 6);
+      actor.x = spot.x;
+      actor.z = spot.z;
     }
     actor.stairLock = 0.4;
     // Nobody camps the ride: a body that just got off walks a moment before it

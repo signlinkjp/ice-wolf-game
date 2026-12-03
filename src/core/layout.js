@@ -27,6 +27,7 @@ import {
   pointInRect,
   wallsForFloor,
   circleHitsRect,
+  lineClear,
 } from './geometry.js';
 
 /* ------------------------------------------------------------------ */
@@ -233,6 +234,17 @@ function placeMaze(stage, rng) {
   const size = 6;
   const cell = 3.2;
   const need = size * cell + 3;
+  // Build 42: the maze never swallows something that is not re-placed after it.
+  // Stairs, warps, gates and switches are laid out after the maze and keep
+  // clear of it by themselves; the authored pads, props and the player's own
+  // spawn are fixed points, and Build 41 could bury a speed pad inside the
+  // walls (the 12-03 tuning pass found one).
+  const keepClear = [
+    ...(stage.pads || []),
+    ...(stage.props || []),
+    ...(stage.playerSpawn ? [stage.playerSpawn] : []),
+  ].filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.z));
+  const margin = 2.2;
   const options = [];
   for (const floor of [1, 2]) {
     const b = floorBounds(stage, floor);
@@ -247,7 +259,9 @@ function placeMaze(stage, rng) {
             if (!isWalkable(stage, floor, px, pz, 0.6)) blocked += 1;
           }
         }
-        if (!blocked) options.push({ x, z, floor });
+        if (blocked) continue;
+        if (keepClear.some((p) => pointInRect(p.x, p.z, { ...rect, w: rect.w + margin * 2, d: rect.d + margin * 2 }))) continue;
+        options.push({ x, z, floor });
       }
     }
   }
@@ -304,7 +318,12 @@ function buildLayout(stage, rng) {
     if (spot) gates.push({ ...spot, facing: spot.facing });
   }
   if (gates.length < 3) {
-    for (const g of authoredGates) if (gates.length < 3) gates.push({ ...g });
+    for (const g of authoredGates) {
+      if (gates.length >= 3) break;
+      // An authored gate is kept only when the maze did not grow over it.
+      if (insideMaze(layout, g.x, g.z)) continue;
+      gates.push({ ...g });
+    }
   }
   layout.gates = gates.map(({ facing, x, z, floor }, i) => ({ x, z, floor, facing: facing || 'south', id: i }));
   placed.push(...layout.gates.map((g) => ({ ...g, kind: 'gate' })));
@@ -329,8 +348,13 @@ function buildLayout(stage, rng) {
     if (mouths.length >= 2) warpPairs.push([floor, mouths[0], mouths[1]]);
   }
   if (warpPairs.length < 2) {
-    // Keep the authored warp pairs if the halls were too tight.
-    layout.warps = authoredWarps(stage);
+    // Keep the authored warp pairs if the halls were too tight (but never a
+    // mouth the park's maze has grown over).
+    const authored = authoredWarps(stage);
+    layout.warps = authored.some((w) => insideMaze(layout, w.x, w.z) || insideMaze(layout, w.toX, w.toZ))
+      ? authored.filter((w) => !insideMaze(layout, w.x, w.z) && !insideMaze(layout, w.toX, w.toZ))
+      : authored;
+    if (layout.warps.length < 2) layout.warps = authored;
   } else {
     layout.warps = warpPairs.flatMap(([floor, a, b]) => [
       { id: `warp-${floor}-a`, pair: floor, floor, x: a.x, z: a.z, toX: b.x, toZ: b.z },
@@ -348,6 +372,12 @@ function buildLayout(stage, rng) {
       ...stairs.map((s) => ({ other: s, min: PLACE.stairStair })),
     ];
     let pairDone = false;
+    const nearMouth = (pt, floor, min = 2.4) => stairs.some(
+      (s) => s.floor === floor && Math.hypot(s.x - pt.x, s.z - pt.z) < min,
+    );
+    const nearWarp = (pt, floor) => (layout.warps || []).some(
+      (w) => w.floor === floor && Math.hypot(w.x - pt.x, w.z - pt.z) < 2.4,
+    );
     for (let attempt = 0; attempt < 24 && !pairDone; attempt += 1) {
       const a = sample(pools[1], rng, rules, avoid);
       const b = sample(pools[2], rng, rules, avoid);
@@ -358,6 +388,10 @@ function buildLayout(stage, rng) {
       const lb = stairLanding(b, 2);
       if (!isWalkable(layout, 1, la.x, la.z, 0.6) || !isWalkable(layout, 2, lb.x, lb.z, 0.6)) continue;
       if (!isWalkable(layout, 1, a.x, a.z, 0.6) || !isWalkable(layout, 2, b.x, b.z, 0.6)) continue;
+      // Build 42: a landing that sits on another stair mouth (or on a warp)
+      // puts the arriving body straight back into a zone, so the two stairs
+      // toss it between the halls for the rest of the match.
+      if (nearMouth(la, 1) || nearMouth(lb, 2) || nearWarp(la, 1) || nearWarp(lb, 2)) continue;
       stairs.push({ ...a, floor: 1, pair }, { ...b, floor: 2, pair });
       usedStair.add(a);
       usedStair.add(b);
@@ -365,7 +399,8 @@ function buildLayout(stage, rng) {
     }
   }
   if (stairs.filter((s) => s.floor === 1).length < 2) {
-    layout.stairs = stage.stairs.map((s) => ({ ...s }));
+    layout.stairs = stage.stairs.map((s) => ({ ...s })).filter((s) => !insideMaze(layout, s.x, s.z) && !insideMaze(layout, s.exitX, s.exitZ));
+    if (layout.stairs.filter((s) => s.floor === 1).length < 2) layout.stairs = stage.stairs.map((s) => ({ ...s }));
   } else {
     layout.stairs = stairLinksFrom(stairs);
   }
@@ -386,7 +421,8 @@ function buildLayout(stage, rng) {
   if (spots.filter((s) => s.floor === 1).length >= 4 && spots.filter((s) => s.floor === 2).length >= 4) {
     layout.switchSpots = spots;
   } else {
-    layout.switchSpots = stage.switchSpots.map((s) => ({ ...s }));
+    const authoredSpots = stage.switchSpots.map((s) => ({ ...s })).filter((s) => !insideMaze(layout, s.x, s.z));
+    layout.switchSpots = authoredSpots.length >= 4 ? authoredSpots : stage.switchSpots.map((s) => ({ ...s }));
   }
 
   /* ---- the park's two rides: a ferris wheel and a coaster pair ---- */
@@ -483,12 +519,31 @@ function placeAttractions(stage, rng, pools) {
   ];
   const wheel = sample(pools[2], rng, rulesFrom(), mazeRect(stage));
   if (wheel) out.push({ kind: 'ferris', x: wheel.x, z: wheel.z, floor: 2, r: 2.4 });
-  const coasterA = sample(pools[1], rng, rulesFrom(out), mazeRect(stage));
-  if (coasterA) out.push({ kind: 'coaster', station: 'a', x: coasterA.x, z: coasterA.z, floor: 1, r: 1.7 });
-  const coasterB = coasterA
-    ? sample(pools[1], rng, rulesFrom(out), mazeRect(stage))
-    : null;
-  if (coasterB) out.push({ kind: 'coaster', station: 'b', x: coasterB.x, z: coasterB.z, floor: 1, r: 1.7 });
+  // Build 42: the coaster runs in a straight line between its two stations, so
+  // the line has to be clear ice. Build 41 picked the stations independently and
+  // the car carried its passenger straight through a wall (the park's 20 s CPU
+  // test caught a body standing inside a wall after the ride).
+  let pair = null;
+  const candidates = shuffle(pools[1] || [], rng);
+  for (let i = 0; i < candidates.length && !pair; i += 1) {
+    const a = candidates[i];
+    if (!a) continue;
+    if (mazeRect(stage).some((r) => pointInRect(a.x, a.z, r))) continue;
+    if (zones.some((z) => z.floor === a.floor && dist(a, z) < 4)) continue;
+    for (let j = i + 1; j < candidates.length; j += 1) {
+      const b = candidates[j];
+      if (dist(a, b) < 12) continue;
+      if (mazeRect(stage).some((r) => pointInRect(b.x, b.z, r))) continue;
+      if (zones.some((z) => z.floor === b.floor && dist(b, z) < 4)) continue;
+      if (!lineClear(stage, a.floor, a.x, a.z, b.x, b.z, 1.1)) continue;
+      pair = [a, b];
+      break;
+    }
+  }
+  if (pair) {
+    out.push({ kind: 'coaster', station: 'a', x: pair[0].x, z: pair[0].z, floor: 1, r: 1.7 });
+    out.push({ kind: 'coaster', station: 'b', x: pair[1].x, z: pair[1].z, floor: 1, r: 1.7 });
+  }
   return out;
 }
 
@@ -541,6 +596,15 @@ export function layoutAudit(layout) {
       if (z.floor !== s.floor) continue;
       const min = z.kind === 'gate' ? PLACE.switchGate : PLACE.switchZone;
       if (dist(s, z) < min) problems.push(`switch ${dist(s, z).toFixed(1)}m from ${z.kind} (min ${min})`);
+    }
+  }
+  // A stair must not land on another stair's mouth: the body would arrive on a
+  // zone and be carried straight back (Build 42).
+  for (const s of layout.stairs) {
+    for (const other of layout.stairs) {
+      if (other === s || other.floor !== s.toFloor) continue;
+      const d = Math.hypot(s.exitX - other.x, s.exitZ - other.z);
+      if (d < 2.4) problems.push(`stair ${s.id} lands ${d.toFixed(1)}m from ${other.id}`);
     }
   }
   return problems;

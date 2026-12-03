@@ -163,6 +163,10 @@ export class View {
     this.frozenPan = { x: 0, z: 0 };
     // Build 38: how far the camera rises when the player hugs a tall solid.
     this.camLift = 0;
+    // Build 42: the extra pitch the camera takes while a wall is at the
+    // player's back. Eased, and never written back into camPitch (the player's
+    // own angle), so the view returns exactly to what they chose.
+    this.wallPitch = CAMERA.pitch;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -534,6 +538,7 @@ export class View {
       : (player && Number.isFinite(player.yaw) ? player.yaw : 0) + Math.PI + yawOffset;
     this.camYaw = yaw;
     this.camPitch = clamp(pitch, CAMERA.pitchMin, CAMERA.pitchMax);
+    this.wallPitch = this.camPitch;
     this.camDist = dist;
     this.camDistWanted = dist;
     this.manualAt = performance.now() - CAMERA.autoAlignMs - 1;
@@ -572,11 +577,12 @@ export class View {
       if (!range) continue;
       const t0 = Math.max(0, Math.min(1, range[0]));
       if (t0 >= best) continue;
-      // A low prop can be looked over; a boundary wall cannot.
-      if (!s.always) {
-        const y = pivot.y + dir.y * dist * t0;
-        if (y > s.h + 0.05) continue;
-      }
+      // A wall can be looked over once the sight line is above its top. Build 41
+      // treated the boundary wall as unclimbable, so backing into it pulled the
+      // camera to 0.95 m from the player's back and filled the screen with the
+      // character (the 12-03 videos show it).
+      const y = pivot.y + dir.y * dist * t0;
+      if (y > s.h + 0.3) continue;
       const pad = CAMERA.collisionPad / Math.max(0.001, dist);
       best = Math.max(0, t0 - pad);
     }
@@ -628,20 +634,37 @@ export class View {
       look = new THREE.Vector3(pivot.x + leadX * 0.5, f.y + 0.6, pivot.z + leadZ * 0.5);
       this.camDistWanted = dist;
     } else {
-      const pitch = this.camPitch;
-      const dir = new THREE.Vector3(
-        Math.sin(this.camYaw) * Math.cos(pitch),
-        Math.sin(pitch),
-        Math.cos(this.camYaw) * Math.cos(pitch),
-      );
       // Collision first: how much of the boom is actually free?
       // A portrait phone sees a narrow slice of the hall: stand a little
       // further back so the character does not fill it.
       const baseDist = (this.distanceOverride || CAMERA.distance) * (this.camera.aspect < 1 ? 1.2 : 1);
+      const minDist = Math.min(baseDist, CAMERA.minDistance * (this.camera.aspect < 1 ? 1.12 : 1));
+      const dirFor = (pitch) => new THREE.Vector3(
+        Math.sin(this.camYaw) * Math.cos(pitch),
+        Math.sin(pitch),
+        Math.cos(this.camYaw) * Math.cos(pitch),
+      );
+      // Climb over the wall rather than zoom into the body (Build 42). The
+      // player's own pitch is the floor of the search; if the boom is blocked
+      // before minDistance, a higher angle looks over the top of the wall.
+      let wantedPitch = this.camPitch;
+      let bestFree = this.rayFraction(pivot, dirFor(this.camPitch), baseDist);
+      for (let p = this.camPitch + 0.06; p <= CAMERA.wallPitchMax + 1e-6 && bestFree * baseDist < minDist; p += 0.06) {
+        const f = this.rayFraction(pivot, dirFor(p), baseDist);
+        if (f * baseDist > bestFree * baseDist) {
+          bestFree = f;
+          wantedPitch = p;
+        }
+      }
+      const targetPitch = Math.max(this.camPitch, wantedPitch);
+      if (targetPitch <= this.camPitch + 1e-6) this.wallPitch = this.camPitch;
+      else this.wallPitch += (targetPitch - this.wallPitch) * Math.min(1, dt * 4.5);
+      const pitch = Math.max(this.camPitch, this.wallPitch);
+      const dir = dirFor(pitch);
       const free = this.rayFraction(pivot, dir, baseDist);
-      // A wall wins over the minimum: with your back to one the camera comes
-      // right up to the body instead of clipping through the wall.
-      const target = Math.max(0.45, baseDist * free);
+      // A wall wins over the minimum only in the sense of height: the boom keeps
+      // its length and the camera stands above the wall instead.
+      const target = Math.max(minDist, baseDist * free);
       this.camDistWanted = target;
       // Pull in immediately, ease back out: never a frame inside a wall.
       const rate = target < this.camDist ? 1 : Math.min(1, dt * 3.2);
@@ -651,6 +674,48 @@ export class View {
         pivot.y + dir.y * this.camDist + this.camLift,
         pivot.z + dir.z * this.camDist + leadZ,
       );
+      // The camera stays in the rink. Out of the hall it looked over the wall
+      // into the empty sky beside it, which is half a screen of nothing (the
+      // 12-03 lodge and space videos).
+      if (player && !f.otherFloor) {
+        const b = floorBounds(match.stage, player.floor);
+        const inset = CAMERA.wallInset;
+        const clampX = (x) => clamp(x, b.x0 + inset, b.x1 - inset);
+        const clampZ = (z) => clamp(z, b.z0 + inset, b.z1 - inset);
+        wanted.x = clampX(wanted.x);
+        wanted.z = clampZ(wanted.z);
+        let horiz = Math.hypot(wanted.x - pivot.x, wanted.z - pivot.z);
+        // With the player's back to a wall the camera slides along it instead of
+        // sitting on top of the body: whichever sideways angle buys back the
+        // most boom wins, so the view stays a chase view along the wall.
+        if (horiz < minDist * 0.9) {
+          let bestX = wanted.x;
+          let bestZ = wanted.z;
+          let bestH = horiz;
+          for (const a of [0.4, -0.4, 0.7, -0.7, 1.0, -1.0]) {
+            const dx = Math.sin(this.camYaw + a) * Math.cos(pitch);
+            const dz = Math.cos(this.camYaw + a) * Math.cos(pitch);
+            const cx = clampX(pivot.x + dx * this.camDist + leadX);
+            const cz = clampZ(pivot.z + dz * this.camDist + leadZ);
+            const h = Math.hypot(cx - pivot.x, cz - pivot.z);
+            if (h > bestH + 0.3) {
+              bestX = cx;
+              bestZ = cz;
+              bestH = h;
+            }
+          }
+          wanted.x = bestX;
+          wanted.z = bestZ;
+          horiz = bestH;
+        }
+        // Still short: buy the length back in height so the body never fills
+        // the frame from a wall.
+        if (horiz < minDist - 0.4) {
+          const need = Math.sqrt(Math.max(0, minDist * minDist - horiz * horiz));
+          wanted.y = Math.max(wanted.y, pivot.y + need);
+        }
+        this.camDist = Math.max(this.camDist, Math.hypot(wanted.x - pivot.x, wanted.y - pivot.y, wanted.z - pivot.z));
+      }
       look = new THREE.Vector3(pivot.x + leadX * 0.55, pivot.y - 0.1, pivot.z + leadZ * 0.55);
     }
     // A slow, heavy follow: the camera trails, it does not stick.

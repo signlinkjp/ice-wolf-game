@@ -195,9 +195,25 @@ export function frameWalls(stage) {
   return made;
 }
 
+const wallsCache = new WeakMap();
+
 export function wallsForFloor(stage, floor) {
-  const inner = floor === 1 ? stage.walls.f1 : stage.walls.f2;
-  return frameWalls(stage)[floor].concat(inner);
+  let cache = wallsCache.get(stage);
+  if (!cache) {
+    cache = {};
+    wallsCache.set(stage, cache);
+  }
+  // The layout only ever appends its own walls (maze, rooms) before the match
+  // starts, so the number of authored walls is the whole signature the cache
+  // needs. Build 42 added the cache because a nav rebuild now runs whenever the
+  // school shutters move, and rebuilding the wall list 12 000 times a frame was
+  // the expensive half of it.
+  const key = `${floor}:${stage.walls.f1.length}:${stage.walls.f2.length}`;
+  if (!cache[key]) {
+    const inner = floor === 1 ? stage.walls.f1 : stage.walls.f2;
+    cache[key] = frameWalls(stage)[floor].concat(inner);
+  }
+  return cache[key];
 }
 
 export function stairsForFloor(stage, floor) {
@@ -208,11 +224,26 @@ export function warpsForFloor(stage, floor) {
   return stage.warps.filter((w) => w.floor === floor);
 }
 
-/** Every wall that matters for an actor on `floor`. */
+/**
+ * Every wall that matters for an actor on `floor`.
+ *
+ * Build 42: a school shutter that is down is a wall too. The rules keep the
+ * closed doorways on `stage.shutDoors`, so the same predicate closes them for
+ * the body (it cannot walk through) and for the nav grid (a CPU plans around a
+ * locked room instead of grinding into the shutter).
+ */
 export function blockedAt(stage, floor, x, z, radius = ACTOR.radius) {
   const walls = wallsForFloor(stage, floor);
   for (let i = 0; i < walls.length; i += 1) {
     if (circleHitsRect(x, z, radius, walls[i])) return walls[i];
+  }
+  const doors = stage.shutDoors;
+  if (doors && doors.length) {
+    for (let i = 0; i < doors.length; i += 1) {
+      const d = doors[i];
+      if (d.floor !== floor) continue;
+      if (circleHitsRect(x, z, radius, d)) return d;
+    }
   }
   return null;
 }
@@ -282,11 +313,12 @@ export function buildNav(stage, radius = ACTOR.radius) {
     }
   }
   const links = new Map();
-  const addLink = (a, b) => {
+  const addLink = (a, b, both = true) => {
     if (a < 0 || b < 0) return;
     if (!links.has(a)) links.set(a, []);
-    if (!links.has(b)) links.set(b, []);
     links.get(a).push(b);
+    if (!both) return;
+    if (!links.has(b)) links.set(b, []);
     links.get(b).push(a);
   };
   const cellOf = (floor, x, z) => {
@@ -296,12 +328,25 @@ export function buildNav(stage, radius = ACTOR.radius) {
     return (floor - 1) * perFloor + iz * cols + ix;
   };
   for (const stair of stage.stairs) {
-    addLink(cellOf(stair.floor, stair.x, stair.z), cellOf(stair.toFloor, stair.exitX, stair.exitZ));
+    // One way only (Build 42). A stair mouth carries you to its landing; the
+    // landing is not a portal back. With a two-way link the route search sent
+    // CPUs from a landing to the mouth on the *other* floor, a jump the rules
+    // never make, and the body stood on the landing waiting for a teleport that
+    // could not happen (the 12-03 videos show one doing exactly that).
+    addLink(cellOf(stair.floor, stair.x, stair.z), cellOf(stair.toFloor, stair.exitX, stair.exitZ), false);
   }
   for (const warp of stage.warps) {
+    // A warp pair is two real mouths, so its link works both ways.
     addLink(cellOf(warp.floor, warp.x, warp.z), cellOf(warp.floor, warp.toX, warp.toZ));
   }
-  return { cols, rows, perFloor, cell: CELL, blocked, links, stage, cx, cz, cellOf, radius };
+  // Every cell that carries a body elsewhere. A route may walk into one only
+  // to take its link: walking over a mouth on the way somewhere else teleports
+  // the body, which is how CPUs ended up hopping a warp pair every five seconds
+  // (Build 41; the 12-03 tuning pass caught it on the aquarium).
+  const mouths = new Set();
+  for (const stair of stage.stairs) mouths.add(cellOf(stair.floor, stair.x, stair.z));
+  for (const warp of stage.warps) mouths.add(cellOf(warp.floor, warp.x, warp.z));
+  return { cols, rows, perFloor, cell: CELL, blocked, links, mouths, stage, cx, cz, cellOf, radius };
 }
 
 export function navCellAt(nav, floor, x, z) {
@@ -356,45 +401,64 @@ export function findPath(nav, from, to, limit = 24000) {
   if (start === goal) return [navNodeInfo(nav, goal)];
 
   const total = nav.perFloor * 2;
-  const prev = new Int32Array(total).fill(-1);
-  const seen = new Uint8Array(total);
-  const queue = new Int32Array(total);
+  // A state is a cell plus whether the body has just arrived through a link.
+  // That is what lets a route walk *off* a warp mouth it arrived on while
+  // refusing to walk *over* a mouth it only wants to pass.
+  const states = total * 2;
+  const prev = new Int32Array(states).fill(-1);
+  const seen = new Uint8Array(states);
+  const queue = new Int32Array(states);
   let qh = 0;
   let qt = 0;
-  queue[qt++] = start;
-  seen[start] = 1;
+  const startState = start * 2;
+  const goalCell = goal;
+  queue[qt++] = startState;
+  seen[startState] = 1;
   const cols = nav.cols;
+  let found = -1;
   while (qh < qt && qt < limit) {
-    const cur = queue[qh++];
-    if (cur === goal) break;
+    const state = queue[qh++];
+    const cur = state >> 1;
+    const arrived = state & 1;
+    if (cur === goalCell) {
+      found = state;
+      break;
+    }
     const floor = cur >= nav.perFloor ? 2 : 1;
     const local = cur - (floor - 1) * nav.perFloor;
     const ix = local % cols;
     const iz = Math.floor(local / cols);
     const neighbours = [];
-    if (ix > 0) neighbours.push(cur - 1);
-    if (ix < cols - 1) neighbours.push(cur + 1);
-    if (iz > 0) neighbours.push(cur - cols);
-    if (iz < nav.rows - 1) neighbours.push(cur + cols);
+    // A body standing on a mouth (a path starts there) may step off it; a body
+    // passing through may not, because stepping on a zone carries it away.
+    const standOnMouth = !nav.mouths || !nav.mouths.has(cur) || cur === start;
+    if (standOnMouth || arrived) {
+      if (ix > 0) neighbours.push(cur * 2 - 2);
+      if (ix < cols - 1) neighbours.push(cur * 2 + 2);
+      if (iz > 0) neighbours.push(cur * 2 - cols * 2);
+      if (iz < nav.rows - 1) neighbours.push(cur * 2 + cols * 2);
+    }
     const links = nav.links.get(cur);
-    if (links) neighbours.push(...links);
-    for (const nb of neighbours) {
-      if (nb < 0 || nb >= total || seen[nb] || nav.blocked[nb]) continue;
-      seen[nb] = 1;
-      prev[nb] = cur;
-      queue[qt++] = nb;
+    if (links) for (const nb of links) neighbours.push(nb * 2 + 1);
+    for (const nbState of neighbours) {
+      const nb = nbState >> 1;
+      if (nb < 0 || nb >= total || seen[nbState] || nav.blocked[nb]) continue;
+      seen[nbState] = 1;
+      prev[nbState] = state;
+      queue[qt++] = nbState;
     }
   }
-  if (!seen[goal]) return null;
+  if (found < 0) return null;
   const cells = [];
-  let cur = goal;
+  let cur = found;
   while (cur !== -1) {
-    cells.push(navNodeInfo(nav, cur));
-    if (cur === start) break;
+    const cell = cur >> 1;
+    if (cells[cells.length - 1] !== cell) cells.push(cell);
+    if (cur === startState) break;
     cur = prev[cur];
   }
   cells.reverse();
-  return cells;
+  return cells.map((cell) => navNodeInfo(nav, cell));
 }
 
 /** Straight line of sight on one floor (for the AI's simple fleet checks). */

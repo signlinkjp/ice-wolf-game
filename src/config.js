@@ -1,5 +1,5 @@
 /**
- * ICE WOLF v1.2.0 (Build 41) — one place for every number that shapes a match.
+ * ICE WOLF v1.2.0 (Build 42) — one place for every number that shapes a match.
  *
  * The original GDevelop build (game.json) mixed rule numbers into an event
  * sheet. The Three.js build keeps every tuned value here so the rules, the AI,
@@ -13,7 +13,7 @@
 export const APP = {
   name: 'ICE WOLF',
   version: '1.2.0',
-  build: 41,
+  build: 42,
   productId: 'jp.signlink.IceWolf.pro',
   bundleId: 'jp.signlink.IceWolf',
 };
@@ -65,12 +65,22 @@ export const FROZEN_CAM = {
 export const CAMERA = {
   /** Distance from the player's chest to the camera. */
   distance: 13,
-  /** Closest the camera may be pushed by a wall. */
-  minDistance: 1.9,
+  /**
+   * How close the camera may come to the body. Build 42: a wall never zooms the
+   * camera in past this — it lifts the camera instead (see wallPitchMax).
+   */
+  minDistance: 6.2,
   /** Elevation of the camera above the pivot, in radians. */
   pitch: 0.64,
   pitchMin: 0.28,
   pitchMax: 0.95,
+  /**
+   * With a wall at the player's back the camera climbs until it can see over, up
+   * to this pitch, instead of closing in on the body.
+   */
+  wallPitchMax: 1.16,
+  /** The camera never leaves the rink: this far inside the hall's outer wall. */
+  wallInset: 2.0,
   /** The pivot: where the camera looks, above the actor's feet. */
   lookHeight: 0.85,
   /** Drag sensitivity, radians per CSS pixel. */

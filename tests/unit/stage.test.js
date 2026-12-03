@@ -230,11 +230,21 @@ for (const stage of STAGES) {
       { seed: 8 },
     );
     for (const sw of match.switches) if (sw.floor === 1) sw.triggered = true;
+    // Everyone starts in the west hall: with half the seats spawning upstairs,
+    // the test used to pass on a CPU that never needed the stairs at all.
+    let k = 0;
     for (const a of match.actors) {
       a.role = 'human';
       a.state = 'active';
       a.form = 'human';
       a.wolfTimer = 0;
+      a.floor = 1;
+      a.x = -50 + (k % 5) * 8;
+      a.z = -20 + Math.floor(k / 5) * 10;
+      k += 1;
+      const spot = openSpotFor(match.stage, { x: a.x, z: a.z, floor: 1 }, 0.55, 6);
+      a.x = spot.x;
+      a.z = spot.z;
     }
     let climbs = 0;
     for (let t = 0; t < 60; t += 1 / 30) {

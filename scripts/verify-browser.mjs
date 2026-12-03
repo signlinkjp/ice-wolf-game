@@ -95,7 +95,7 @@ page.on('pageerror', (e) => {
 
 await mkdir(OUT, { recursive: true });
 const shot = async (name) => {
-  const file = path.join(OUT, `icewolf-b38-${name}.png`);
+  const file = path.join(OUT, `icewolf-b42-${name}.png`);
   try {
     await page.screenshot({ path: file, timeout: 25000 });
   } catch {
@@ -392,7 +392,8 @@ const warpInfo = await page.evaluate(() => {
 await page.waitForFunction(
   (to) => {
     const p = window.iceWolf.match.actors[0];
-    return Math.hypot(p.x - to.x, p.z - to.z) < 0.5;
+    // Build 42: the body comes out beside the far mouth, not on top of it.
+    return Math.hypot(p.x - to.x, p.z - to.z) < 2.2;
   },
   { x: warpInfo.toX, z: warpInfo.toZ },
   { timeout: 30000 },
@@ -402,7 +403,8 @@ const warpState = await page.evaluate(() => {
   return { floor: p.floor, x: p.x, z: p.z };
 });
 const warpHop = { ...warpInfo, ...warpState };
-check('a warp crosses its own floor only', warpHop.floor === warpHop.expect && Math.hypot(warpHop.x - warpHop.toX, warpHop.z - warpHop.toZ) < 0.3, JSON.stringify(warpHop));
+const warpOff = Math.hypot(warpHop.x - warpHop.toX, warpHop.z - warpHop.toZ);
+check('a warp crosses its own floor only', warpHop.floor === warpHop.expect && warpOff < 2.6, JSON.stringify({ ...warpHop, off: Math.round(warpOff * 100) / 100 }));
 
 console.log('\n== 5. master wolf: always a wolf, freezes on touch ==');
 const masterSetup = await page.evaluate(async () => {
@@ -501,6 +503,11 @@ const calmScene = () => page.evaluate(() => {
   }
   const p = m.actors[0];
   p.x = -12; p.z = 6; p.floor = 1; p.y = 0;
+  // A calm scene really is calm: the classic gust and the aquarium current
+  // drift a body that is holding a button, which is a different test.
+  const g = m.stage.gimmick;
+  if (g && g.gusts) for (const gust of g.gusts) gust.power = 0;
+  if (g && g.current) for (const lane of g.current) lane.power = 0;
 });
 await calmScene();
 await wait(400);
@@ -662,7 +669,7 @@ await wait(150);
 const deadAfter = await page.evaluate(() => { const p = window.iceWolf.match.actors[0]; return { x: p.x, z: p.z }; });
 check('a thumb inside the dead zone does not walk', Math.hypot(deadAfter.x - deadBefore.x, deadAfter.z - deadBefore.z) < 0.05, JSON.stringify({ deadBefore, deadAfter }));
 
-console.log('\n== 7. camera: tall walls fade instead of hiding the player ==');
+console.log('\n== 7. camera at a wall: never a close-up, never outside the hall ==');
 const occlusion = await page.evaluate(async () => {
   const app = window.iceWolf;
   app.chooseStage('classic');
@@ -673,25 +680,81 @@ const occlusion = await page.evaluate(async () => {
   const m = app.match;
   const p = m.actors[0];
   for (const a of m.actors) if (a.seat !== 0) { a.isCPU = false; a.x = 40; a.z = 15; a.floor = 2; }
-  // Stand right against the south outer wall with the camera pointing at it:
-  // the boom must pull in instead of slicing through the wall.
+  // Stand right against the south outer wall with the camera pointing at it.
   p.floor = 1;
   p.state = 'active';
   p.x = -30; p.z = 25.0;
   p.yaw = 0;
-  app.view.resetMatchCamera(p, 0, 0.24, 6.4);
+  app.view.resetMatchCamera(p, 0, 0.64, 13);
   app.view.camYaw = 0; // camera due south, on the wall's line
-  app.view.camDist = 6.4;
-  app.view.camDistWanted = 6.4;
-  for (let i = 0; i < 12; i += 1) app.view.updateCamera(m, 0.05, 'normal');
+  for (let i = 0; i < 40; i += 1) app.view.updateCamera(m, 0.05, 'normal');
   return {
     camZ: Math.round(app.view.camera.position.z * 100) / 100,
+    camY: Math.round(app.view.camera.position.y * 100) / 100,
     dist: Math.round(app.view.camDist * 100) / 100,
     occluders: app.view.stageView.occluders.length,
   };
 });
-check('a wall behind the player shortens the camera boom', occlusion.dist < 5.0 && occlusion.camZ < 26.0, JSON.stringify(occlusion));
+// Build 42: a wall at the player's back no longer pushes the camera into the
+// character (Build 41 came as close as 0.95 m). The camera keeps its length and
+// climbs / slides along the wall, but never leaves the rink.
+check('a wall behind the player keeps the camera off the body', occlusion.dist >= 5.5, JSON.stringify(occlusion));
+check('and the camera stays inside the hall', occlusion.camZ < 25.4 && occlusion.camY > 2, JSON.stringify(occlusion));
 check('tall walls are registered as camera occluders', occlusion.occluders >= 5, String(occlusion.occluders));
+
+// Every wall of every stage: the player at the wall, the camera aimed into it.
+const wallViews = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const out = [];
+  const STAGES = ['classic', 'aquarium', 'park', 'lodge', 'school', 'space'];
+  const SIDES = [
+    { name: 'west', yaw: -Math.PI / 2 },
+    { name: 'east', yaw: Math.PI / 2 },
+    { name: 'north', yaw: Math.PI },
+    { name: 'south', yaw: 0 },
+  ];
+  for (const id of STAGES) {
+    app.chooseStage(id);
+    app.startMatch({});
+    app.phase = 'play';
+    app.ui.hideBrief();
+    app.ui.showCountdown(0);
+    const m = app.match;
+    m.phase = 'play';
+    m.win = null;
+    m.duration = 9999;
+    for (const a of m.actors) { a.isCPU = false; a.state = 'active'; a.floor = 2; a.x = 44; a.z = 0; }
+    const p = m.actors[0];
+    const b = m.stage.floors[1][0];
+    const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2, z0 = b.z - b.d / 2, z1 = b.z + b.d / 2;
+    for (const side of SIDES) {
+      p.state = 'active';
+      p.role = 'human';
+      p.form = 'human';
+      p.floor = 1;
+      p.x = side.name === 'west' ? x0 + 1.15 : side.name === 'east' ? x1 - 1.15 : b.x;
+      p.z = side.name === 'north' ? z0 + 1.15 : side.name === 'south' ? z1 - 1.15 : b.z + 2;
+      p.yaw = side.yaw;
+      app.view.resetMatchCamera(p, 0, 0.64, 13, side.yaw);
+      for (let i = 0; i < 40; i += 1) app.view.updateCamera(m, 0.05, 'normal');
+      const c = app.view.camera.position;
+      const target = app.view.cameraLook.clone();
+      target.set(p.x, 0.9, p.z).project(app.view.camera);
+      out.push({
+        stage: id,
+        side: side.name,
+        dist: Math.round(app.view.camDist * 10) / 10,
+        camY: Math.round(c.y * 10) / 10,
+        inside: c.x > x0 && c.x < x1 && c.z > z0 && c.z < z1,
+        playerOnScreen: Math.abs(target.x) < 1 && Math.abs(target.y) < 1 && target.z < 1,
+        aboveFloor: c.y > 1.6,
+      });
+    }
+  }
+  return out;
+});
+const badWall = wallViews.filter((v) => v.dist < 5.4 || !v.inside || !v.playerOnScreen || !v.aboveFloor);
+check('24 wall views: the camera keeps its length, stays in the hall, keeps the player on screen', badWall.length === 0, JSON.stringify(badWall.slice(0, 4)));
 
 console.log('\n== 8. school: the classroom door really closes ==');
 await page.evaluate(() => {
@@ -993,7 +1056,90 @@ check('wolf warning overlay does not intercept touch', await page.locator('#wolf
 check('the HUD is pushed to the edges (role left, clock centred)', look.roleLeft < 30 && Math.abs(look.timerCenter - look.width / 2) < 40, JSON.stringify(look));
 await shot('look-pass-hud');
 
-console.log('\n== 14. no runtime errors ==');
+console.log('\n== 14. every stage: the CPUs run the match without freezing ==');
+// Build 42: The 12-03 videos showed CPUs standing on the spot at walls. This
+// plays 30 s of every stage inside the app itself (the same stepMatch + brain
+// the phone runs) and looks for a body that stops.
+const cpuRuns = await page.evaluate(() => {
+  const app = window.iceWolf;
+  const STAGES = ['classic', 'aquarium', 'park', 'lodge', 'school', 'space'];
+  const out = [];
+  for (const id of STAGES) {
+    app.chooseStage(id);
+    app.startMatch({});
+    app.phase = 'play';
+    app.ui.hideBrief();
+    app.ui.showCountdown(0);
+    const m = app.match;
+    m.phase = 'play';
+    m.win = null;
+    m.duration = 9999;
+    for (const a of m.actors) a.isCPU = true;
+    const trail = new Map(m.actors.map((a) => [a.seat, []]));
+    const worst = new Map(m.actors.map((a) => [a.seat, 0]));
+    const next = new Map(m.actors.map((a) => [a.seat, 0]));
+    const moved = new Map(m.actors.map((a) => [a.seat, 0]));
+    let t = 0;
+    for (let i = 0; i < 600; i += 1) {
+      const before = m.actors.map((a) => ({ x: a.x, z: a.z }));
+      app.step(0.05, performance.now());
+      t += 0.05;
+      m.actors.forEach((a, k) => moved.set(a.seat, moved.get(a.seat) + Math.hypot(a.x - before[k].x, a.z - before[k].z)));
+      // Keep the world live: a match that ends early proves nothing about
+      // whether the CPUs were moving.
+      if (m.phase !== 'play') { m.phase = 'play'; m.win = null; m.timeLeft = 300; }
+      for (const a of m.actors) {
+        if (a.state === 'frozen' && t - (a.frozenAt || 0) > 1.5) {
+          a.state = 'active';
+          a.frozenType = null;
+          a.form = 'human';
+          if (a.ai) { a.ai.path = null; a.ai.goalKey = ''; a.ai.goal = null; }
+        }
+      }
+      for (const a of m.actors) {
+        // Seat 0 is the player's own seat: the stick holds it still on purpose.
+        if (a.seat === 0) continue;
+        if (a.state !== 'active' || a.ride) continue;
+        if (t < next.get(a.seat)) continue;
+        next.set(a.seat, t + 0.5);
+        const list = trail.get(a.seat);
+        list.push({ t, x: a.x, z: a.z, f: a.floor });
+        const win = list.filter((p) => t - p.t <= 6);
+        if (win.length >= 8) {
+          let cx = 0, cz = 0;
+          for (const p of win) { cx += p.x; cz += p.z; }
+          cx /= win.length; cz /= win.length;
+          let far = 0;
+          for (const p of win) far = Math.max(far, Math.hypot(p.x - cx, p.z - cz));
+          const same = win.every((p) => p.f === win[0].f);
+          if (same && far < 1.15) {
+            const dur = t - win[0].t + 0.5;
+            worst.set(a.seat, Math.max(worst.get(a.seat), dur));
+          }
+        }
+        if (list.length > 40) list.splice(0, list.length - 40);
+      }
+    }
+    const active = m.actors.filter((a) => a.seat !== 0);
+    const least = Math.min(...active.map((a) => moved.get(a.seat)));
+    out.push({
+      stage: id,
+      cpus: active.length,
+      leastMoved: Math.round(least * 10) / 10,
+      worst: Math.round(Math.max(...active.map((a) => worst.get(a.seat))) * 10) / 10,
+      switches: m.switches.filter((s) => s.active).length,
+    });
+  }
+  return out;
+});
+for (const run of cpuRuns) {
+  check(`${run.stage}: 30 s of CPUs, nobody frozen in place`, run.worst < 5, JSON.stringify(run));
+  check(`${run.stage}: every CPU covered ground`, run.leastMoved > 8, JSON.stringify(run));
+}
+await page.evaluate(() => window.iceWolf.toMenu());
+await wait(300);
+
+console.log('\n== 15. no runtime errors ==');
 check('no page errors or console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 if (webglWarnings.length) {
   console.log(`  NOTE  ${webglWarnings.length} SwiftShader program-validation warning(s) — the software renderer, not the game (frames still render): ${webglWarnings[0]}`);

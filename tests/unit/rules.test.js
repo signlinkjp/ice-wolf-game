@@ -409,7 +409,10 @@ test('a warp moves the player inside their own floor', () => {
   human.floor = warp.floor;
   stepMatch(match, 1 / 60, { [human.seat]: { mx: 0, mz: 0 } });
   assert.equal(human.floor, warp.floor, 'a warp never changes floor');
-  assert.ok(Math.hypot(human.x - warp.toX, human.z - warp.toZ) < 0.01);
+  // Build 42: the body comes out just beside the far mouth, not on top of it, so
+  // the cooldown cannot carry it straight back.
+  const off = Math.hypot(human.x - warp.toX, human.z - warp.toZ);
+  assert.ok(off > 0.9 && off < 2.6, `landed ${off.toFixed(2)} m from the far mouth`);
   assert.ok(human.warpCooldown > 0);
 });
 
