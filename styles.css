@@ -739,7 +739,10 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 }
 .hold-gauge.ready { animation: hgReady 0.5s ease-in-out infinite; }
 /* Build 44: while a teammate is waking the player, the same bar reads in ice
-   blue instead of the hold yellow, so "someone is rescuing me" is obvious. */
+   blue instead of the hold yellow, so "someone is rescuing me" is obvious. It
+   also sits above the spectate bar, which owns the bottom centre while the
+   player is frozen. */
+.hold-gauge.incoming { bottom: calc(88px * var(--s) + var(--safe-b)); }
 .hold-gauge.incoming .hg-ring-fg { stroke: #6ff0ff; }
 .hold-gauge.incoming .hg-pct { color: #9ff3ff; }
 @keyframes hgReady {

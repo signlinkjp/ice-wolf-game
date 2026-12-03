@@ -391,6 +391,8 @@ await page.evaluate(() => {
   const m = app.match;
   const p = m.actors[0];
   const cpu = m.actors.find((a) => a.seat !== 0);
+  // Stay put: a CPU that keeps playing walks to a switch before the check.
+  for (const a of m.actors) if (a.seat !== 0) a.isCPU = false;
   cpu.state = 'frozen';
   cpu.frozenType = 'human';
   cpu.frozenX = p.x + 1.2;
@@ -512,15 +514,30 @@ const incoming = await page.evaluate(async () => {
   const app = window.iceWolf;
   const m = app.match;
   app.changeLanguage('ja');
+  // Hold the match still for the screenshot: a live rules step would clear the
+  // helper's hold (no finger on the button) before the shot is taken. The
+  // result screen is stubbed out for the same moment, and the app loop keeps
+  // running so the gauge's pop-in actually gets a frame.
+  window.__phase = m.phase;
+  window.__finish = app.finishMatch;
+  app.finishMatch = () => {};
+  m.phase = 'result';
   const p = m.actors[0];
+  p.state = 'frozen';
   const helper = m.actors.find((a) => a.seat !== 0);
   helper.state = 'active';
   helper.role = 'human';
   helper.out = false;
   helper.floor = p.floor;
+  helper.x = p.x + 1.2;
+  helper.z = p.z;
   helper.rescueHold = { seat: 0, t: 0.6 };
   app.updateHud();
   const el = document.getElementById('holdGauge');
+  // The software renderer can starve the 0.14 s pop-in; for the picture, show
+  // the gauge at its resting state.
+  el.style.animation = 'none';
+  el.style.opacity = '1';
   return {
     visible: !el.classList.contains('hidden'),
     label: document.getElementById('hgLabel').textContent,
@@ -529,11 +546,17 @@ const incoming = await page.evaluate(async () => {
   };
 });
 check('a frozen player sees the rescue coming with its own label', incoming.visible && incoming.label === '救助されています' && incoming.incoming, JSON.stringify(incoming));
+// The software renderer draws a frame every few hundred ms, so give the gauge's
+// 0.14 s pop-in a frame to land before the picture is taken.
+await wait(2000);
 await shot('gauge-incoming-rescue');
 // Back on the ice: the rest of the run is about a living player.
 await page.evaluate(() => {
   const app = window.iceWolf;
   const m = app.match;
+  m.phase = window.__phase || 'play';
+  if (window.__finish) app.finishMatch = window.__finish;
+  app.resultTimer = 0;
   const p = m.actors[0];
   p.state = 'active';
   p.frozenType = null;
