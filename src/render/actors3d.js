@@ -46,25 +46,42 @@ function labelSprite(text, color, bg) {
   return sprite;
 }
 
+/* Build 43: ten bodies share one set of horns, ears, claws, rings and ice
+   blocks. Before, every body built its own copies (~10 geometries x 10 bodies
+   per match), and every rebuild threw them away. */
+const shapeCache = new Map();
+function cachedGeo(key, make) {
+  let geo = shapeCache.get(key);
+  if (!geo) {
+    geo = make();
+    geo.userData.shared = true;
+    shapeCache.set(key, geo);
+  }
+  return geo;
+}
+
 /** A box whose edges are softened a little, so it reads as a toy brick. */
 function block(w, h, d, material, bevel = 0.06) {
-  const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
-  const pos = geo.attributes.position;
-  const v = new THREE.Vector3();
-  const kx = 1 - bevel / Math.max(w, 0.001);
-  const ky = 1 - bevel / Math.max(h, 0.001);
-  const kz = 1 - bevel / Math.max(d, 0.001);
-  for (let i = 0; i < pos.count; i += 1) {
-    v.fromBufferAttribute(pos, i);
-    const cx = Math.abs(v.x) > w / 2 - 1e-4;
-    const cy = Math.abs(v.y) > h / 2 - 1e-4;
-    const cz = Math.abs(v.z) > d / 2 - 1e-4;
-    if (cx && cy && cz) {
-      v.set(v.x * kx, v.y * ky, v.z * kz);
-      pos.setXYZ(i, v.x, v.y, v.z);
+  const geo = cachedGeo(`blk|${w}|${h}|${d}|${bevel}`, () => {
+    const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+    const pos = g.attributes.position;
+    const v = new THREE.Vector3();
+    const kx = 1 - bevel / Math.max(w, 0.001);
+    const ky = 1 - bevel / Math.max(h, 0.001);
+    const kz = 1 - bevel / Math.max(d, 0.001);
+    for (let i = 0; i < pos.count; i += 1) {
+      v.fromBufferAttribute(pos, i);
+      const cx = Math.abs(v.x) > w / 2 - 1e-4;
+      const cy = Math.abs(v.y) > h / 2 - 1e-4;
+      const cz = Math.abs(v.z) > d / 2 - 1e-4;
+      if (cx && cy && cz) {
+        v.set(v.x * kx, v.y * ky, v.z * kz);
+        pos.setXYZ(i, v.x, v.y, v.z);
+      }
     }
-  }
-  geo.computeVertexNormals();
+    g.computeVertexNormals();
+    return g;
+  });
   const mesh = new THREE.Mesh(geo, material);
   mesh.castShadow = true;
   mesh.receiveShadow = false;
@@ -224,15 +241,15 @@ export class ActorView {
     this.wolf.visible = false;
     const hornMat = standard({ color: '#ffe0d6', emissive: '#ff3b3b', emissiveIntensity: 0.7, roughness: 0.4 });
     for (const sx of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.62, 6), hornMat);
+      const horn = new THREE.Mesh(cachedGeo('horn', () => new THREE.ConeGeometry(0.12, 0.62, 6)), hornMat);
       horn.position.set(sx * 0.24, 2.18, 0.02);
       horn.rotation.z = -sx * 0.3;
       this.wolf.add(horn);
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.36, 4), hornMat);
+      const ear = new THREE.Mesh(cachedGeo('ear', () => new THREE.ConeGeometry(0.15, 0.36, 4)), hornMat);
       ear.position.set(sx * 0.3, 1.94, -0.16);
       ear.rotation.z = -sx * 0.5;
       this.wolf.add(ear);
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), hornMat);
+      const claw = new THREE.Mesh(cachedGeo('claw', () => new THREE.ConeGeometry(0.05, 0.14, 4)), hornMat);
       claw.position.set(sx * 0.5, 0.55, 0.14);
       this.wolf.add(claw);
     }
@@ -258,7 +275,7 @@ export class ActorView {
     muzzle.position.set(0, 1.55, 0.34);
     this.wolf.add(muzzle);
     for (const sx of [-0.07, 0.07]) {
-      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 3), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+      const tooth = new THREE.Mesh(cachedGeo('tooth', () => new THREE.ConeGeometry(0.025, 0.08, 3)), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
       tooth.position.set(sx, 1.49, 0.41);
       tooth.rotation.x = Math.PI;
       this.wolf.add(tooth);
@@ -301,7 +318,7 @@ export class ActorView {
     tail.position.set(0, 0.74, -0.5);
     tail.rotation.x = -0.85;
     this.wolf.add(tail);
-    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 14), glow('#ff5a5a', 0.85));
+    const collarRing = new THREE.Mesh(cachedGeo('collar', () => new THREE.TorusGeometry(0.24, 0.05, 6, 14)), glow('#ff5a5a', 0.85));
     collarRing.rotation.x = Math.PI / 2;
     collarRing.position.set(0, 1.38, 0);
     this.wolf.add(collarRing);
@@ -309,13 +326,13 @@ export class ActorView {
 
     /* ---- ground rings ---- */
     if (isPlayer) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.055, 8, 28), glow('#ffd166', 0.9));
+      const ring = new THREE.Mesh(cachedGeo('ring', () => new THREE.TorusGeometry(0.72, 0.055, 8, 28)), glow('#ffd166', 0.9));
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.05;
       this.group.add(ring);
       this.ring = ring;
     }
-    const wolfRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.065, 8, 28), glow('#ff3b3b', 0.95));
+    const wolfRing = new THREE.Mesh(cachedGeo('wolfring', () => new THREE.TorusGeometry(0.76, 0.065, 8, 28)), glow('#ff3b3b', 0.95));
     wolfRing.rotation.x = -Math.PI / 2;
     wolfRing.position.y = 0.045;
     wolfRing.visible = false;
@@ -324,7 +341,7 @@ export class ActorView {
 
     // Soft contact shadow.
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.35, 1.35),
+      cachedGeo('blob', () => new THREE.PlaneGeometry(1.35, 1.35)),
       new THREE.MeshBasicMaterial({ map: blobShadowTexture(), transparent: true, depthWrite: false }),
     );
     shadow.rotation.x = -Math.PI / 2;
@@ -343,7 +360,7 @@ export class ActorView {
       emissive: '#38b6ea',
       emissiveIntensity: 0.45,
     });
-    this.ice = new THREE.Mesh(new THREE.BoxGeometry(1.28, 2.0, 1.28), iceMat);
+    this.ice = new THREE.Mesh(cachedGeo('ice', () => new THREE.BoxGeometry(1.28, 2.0, 1.28)), iceMat);
     this.ice.position.y = 1.0;
     this.ice.visible = false;
     this.ice.castShadow = true;

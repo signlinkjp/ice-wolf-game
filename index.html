@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0a1626" />
+    <meta name="theme-color" content="#eafaff" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>ICE WOLF</title>
@@ -97,6 +97,28 @@
           <small id="promptText" class="prompt-text"></small>
         </div>
 
+        <!-- Build 43: the hold gauge, where a thumb can never hide it.
+             The ring on the button itself is under the finger while the button
+             is held, so the thing that actually shows the progress lives in
+             the open middle of the bottom edge: a big ring, the label, the
+             percentage and a wide bar. -->
+        <div id="holdGauge" class="hold-gauge hidden" aria-live="polite">
+          <div class="hg-ring-wrap">
+            <svg class="hg-ring" viewBox="0 0 60 60" aria-hidden="true">
+              <circle class="hg-ring-bg" cx="30" cy="30" r="25"></circle>
+              <circle class="hg-ring-fg" id="hgRing" cx="30" cy="30" r="25"></circle>
+            </svg>
+            <span class="hg-icon" id="hgIcon">✚</span>
+          </div>
+          <div class="hg-body">
+            <div class="hg-top">
+              <b class="hg-label" id="hgLabel">救助</b>
+              <span class="hg-pct" id="hgPct">0%</span>
+            </div>
+            <div class="hg-track"><i class="hg-fill" id="hgFill"></i></div>
+          </div>
+        </div>
+
         <div id="winnerBanner" class="winner hidden">
           <b id="winnerText"></b>
           <small id="winnerSub"></small>
@@ -147,7 +169,6 @@
         <div class="op-flash"></div>
         <div class="op-flurry"></div>
         <div class="op-frost"></div>
-        <div class="op-claw"></div>
         <div class="op-inner">
           <div class="opening-title">
             <span class="ice">ICE</span><span class="wolf">WOLF</span>
@@ -155,7 +176,6 @@
           </div>
           <div class="opening-sub" id="openingSub"></div>
           <div class="op-rule"></div>
-          <div class="op-credits" id="openingCredits"></div>
         </div>
         <button id="skipOpening" class="skip" type="button"></button>
       </div>

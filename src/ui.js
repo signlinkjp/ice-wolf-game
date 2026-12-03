@@ -55,6 +55,12 @@ export class UI {
       actionPrompt: $('actionPrompt'),
       actionIcon: $('actionIcon'),
       promptText: $('promptText'),
+      holdGauge: $('holdGauge'),
+      hgRing: $('hgRing'),
+      hgIcon: $('hgIcon'),
+      hgLabel: $('hgLabel'),
+      hgPct: $('hgPct'),
+      hgFill: $('hgFill'),
       radar: $('radar'),
       wolfWarnings: $('wolfWarnings'),
       stampBar: $('stampBar'),
@@ -121,27 +127,48 @@ export class UI {
 
     // Hold buttons: pointer capture keeps a sliding finger from cancelling the
     // hold, and pointercancel/timeout never leaves the action stuck.
+    //
+    // Build 43: one active pointer id per button, so a second finger landing on
+    // the same button cannot end the first finger's hold, and a release that
+    // arrives twice (pointerup then lostpointercapture) is harmless. The press
+    // is taken on pointerdown, which is the frame the thumb lands.
     const hold = (id, key) => {
       const el = $(id);
       if (!el) return;
+      let pointerId = null;
       const start = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        el.setPointerCapture?.(e.pointerId);
+        if (pointerId !== null && pointerId !== e.pointerId) return;
+        pointerId = e.pointerId;
+        try { el.setPointerCapture?.(e.pointerId); } catch { /* already gone */ }
         this.h.onHold(key, true);
         el.classList.add('pressed');
       };
       const end = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+        if (pointerId !== null && e && e.pointerId !== undefined && e.pointerId !== pointerId) return;
+        pointerId = null;
+        if (e) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+        }
         this.h.onHold(key, false);
         el.classList.remove('pressed');
       };
+      this.holdEnds = this.holdEnds || [];
+      this.holdEnds.push(() => end(null));
       el.addEventListener('pointerdown', start);
       el.addEventListener('pointerup', end);
       el.addEventListener('pointercancel', end);
       el.addEventListener('lostpointercapture', end);
+      // A long press must never open the system menu (which cancels the hold).
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
     };
+    // Leaving the app mid-hold releases the button: a hold that outlived its
+    // finger kept rescuing (or kept a switch turning) after the player was gone.
+    const releaseAll = () => { for (const fn of this.holdEnds || []) fn(); };
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
     hold('actionBtn', 'action');
     // Build 41: 変身 / 指名 / スタンプ answer on pointerdown. Waiting for a
     // click meant a slightly long press or a thumb that slid a few pixels could
@@ -259,6 +286,7 @@ export class UI {
   hideAll() {
     for (const id of ['menu', 'opening', 'result', 'brief']) $(id)?.classList.add('hidden');
     this.el.hud.classList.add('hidden');
+    this.setHoldGauge(null);
   }
 
   showMenu() {
@@ -343,6 +371,11 @@ export class UI {
       };
       const proOnly = (unlock, value) => !this.pro && unlock === 'pro';
 
+      // Build 43: the house rules, written down where the player is choosing.
+      const recommended = this.hintline(t('rule.recommended'));
+      recommended.classList.add('recommended');
+      body.append(recommended);
+
       body.append(this.row('settings.role', [
         this.chip(t('role.random'), s.role === 'random', () => set({ role: 'random' })),
         this.chip(t('role.wolf'), s.role === 'wolf', () => set({ role: 'wolf' })),
@@ -356,6 +389,10 @@ export class UI {
           onLocked: () => this.openProSheet(),
         });
       })));
+
+      const minuteTip = this.hintline(t('rule.minuteTip'));
+      minuteTip.classList.add('tip');
+      body.append(minuteTip);
 
       body.append(this.row('settings.players', [7, 8, 9, 10].map((n) => {
         const locked = n === 10 && !this.pro;
@@ -475,6 +512,9 @@ export class UI {
       const body = this.el.sheetBody;
       for (let i = 1; i <= 9; i += 1) body.append(this.hintline(t(`how.p${i}`)));
       body.append(this.hintline(t('how.controls')));
+      const rec = this.hintline(t('rule.recommended'));
+      rec.classList.add('recommended');
+      body.append(rec, this.hintline(t('rule.minuteTip')));
     });
   }
 
@@ -679,6 +719,9 @@ export class UI {
         row.append(leave);
         body.append(row);
         body.append(this.hintline(t('online.hint')));
+        const rec = this.hintline(t('rule.recommended'));
+        rec.classList.add('recommended');
+        body.append(rec);
       } else {
         const create = document.createElement('button');
         create.type = 'button';
@@ -794,6 +837,42 @@ export class UI {
   setActionProgress(ratio) {
     const len = 276;
     this.el.actionRing.style.strokeDashoffset = String(len - len * Math.min(1, Math.max(0, ratio)));
+  }
+
+  /**
+   * Build 43: the big hold gauge above the thumb. `null` hides it; otherwise
+   * { ratio, kind: 'rescue' | 'switch' } draws the ring, the percentage and the
+   * bar together. Cheap enough for every frame (no layout reads).
+   */
+  setHoldGauge(state) {
+    const el = this.el.holdGauge;
+    if (!el) return;
+    if (!state) {
+      if (!el.classList.contains('hidden')) {
+        el.classList.add('hidden');
+        this.holdGaugeKey = '';
+      }
+      return;
+    }
+    const ratio = Math.min(1, Math.max(0, state.ratio || 0));
+    const key = state.kind === 'switch' ? 'sign.switch' : 'action.rescue';
+    if (this.holdGaugeKey !== key) {
+      this.holdGaugeKey = key;
+      this.el.hgLabel.textContent = t(key);
+      this.el.hgIcon.textContent = state.kind === 'switch' ? '⚡' : '✚';
+      el.classList.remove('hidden');
+      // Restart the pop-in so the gauge announces itself each time.
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    }
+    el.classList.remove('hidden');
+    const pct = Math.round(ratio * 100);
+    this.el.hgPct.textContent = `${pct}%`;
+    this.el.hgFill.style.transform = `scaleX(${ratio})`;
+    const circumference = 2 * Math.PI * 25;
+    this.el.hgRing.style.strokeDashoffset = String(circumference * (1 - ratio));
+    el.classList.toggle('ready', ratio >= 0.999);
   }
 
   updateHud(match, opts = {}) {

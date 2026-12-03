@@ -647,6 +647,98 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   animation: promptIn 0.18s ease both;
 }
 @keyframes promptIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+/* Build 43: the hold gauge. The button's own ring is under the thumb, so the
+   progress is repeated in the open middle of the bottom edge — big ring, big
+   percentage, wide bar — at the height the eyes already are while the thumb
+   holds the corner button. */
+.hold-gauge {
+  position: absolute;
+  left: 50%;
+  bottom: calc(40px + var(--safe-b));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  width: min(56vw, calc(430px * var(--s)));
+  padding: calc(8px * var(--s)) calc(14px * var(--s)) calc(8px * var(--s)) calc(8px * var(--s));
+  border-radius: calc(22px * var(--s));
+  background: linear-gradient(180deg, rgba(8, 32, 54, 0.82), rgba(6, 22, 40, 0.9));
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  /* No backdrop-filter here on purpose: a live blur over the WebGL canvas is
+     the most expensive thing a HUD can ask a phone to composite every frame,
+     and the panel is opaque enough without it. */
+  box-shadow: 0 10px 26px rgba(4, 22, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  z-index: 3;
+  animation: hgIn 0.14s ease-out both;
+}
+@keyframes hgIn { from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.96); } to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
+.hg-ring-wrap { position: relative; width: calc(58px * var(--s)); height: calc(58px * var(--s)); flex: none; }
+.hg-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.hg-ring-bg { fill: rgba(255, 255, 255, 0.16); stroke: rgba(255, 255, 255, 0.3); stroke-width: 5; }
+.hg-ring-fg {
+  fill: none;
+  stroke: #ffe066;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 157;
+  stroke-dashoffset: 157;
+  transition: stroke-dashoffset 0.05s linear;
+}
+.hg-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(22px * var(--s));
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.hg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(5px * var(--s)); }
+.hg-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5em; }
+.hg-label {
+  font-size: calc(17px * var(--s));
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hg-pct {
+  font-size: calc(26px * var(--s));
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1;
+  color: #ffe066;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+.hg-track {
+  position: relative;
+  height: calc(16px * var(--s));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.hg-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6ff0ff, #ffe066 70%, #ffd15a);
+  box-shadow: 0 0 12px rgba(255, 224, 102, 0.55);
+}
+.hold-gauge.ready { animation: hgReady 0.5s ease-in-out infinite; }
+@keyframes hgReady {
+  0%, 100% { box-shadow: 0 10px 26px rgba(4, 22, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 0 rgba(111, 240, 255, 0.5); }
+  50% { box-shadow: 0 10px 26px rgba(4, 22, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 6px rgba(111, 240, 255, 0.28); }
+}
+
 .prompt-text {
   padding: calc(2px * var(--s)) calc(10px * var(--s));
   border-radius: 999px;
@@ -661,6 +753,13 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 }
 .big-action {
   position: relative;
+  /* Build 43: the press has to land on the first touch and survive a thumb
+     that slides a few pixels. `touch-action: none` stops WebKit turning the
+     hold into a scroll (which fires pointercancel and killed the hold). */
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   width: calc(90px * var(--s));
   height: calc(90px * var(--s));
   border-radius: 50%;
@@ -680,6 +779,15 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   text-align: center;
   text-shadow: 0 1px 3px rgba(4, 50, 30, 0.5);
   pointer-events: auto;
+}
+/* A thumb does not land dead centre: the live area is 22 px wider than the
+   painted button on every side (Build 43). */
+.big-action::before {
+  content: '';
+  position: absolute;
+  inset: -22px;
+  border-radius: 50%;
+  background: transparent;
 }
 .big-action:active { transform: scale(0.95); }
 .big-action .action-icon { font-size: calc(20px * var(--s)); line-height: 1; opacity: 0.95; }
@@ -775,24 +883,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   pointer-events: none;
 }
 @keyframes opFrost { 0% { opacity: 0; } 100% { opacity: 1; } }
-.op-claw {
-  position: absolute;
-  left: -10%;
-  top: 40%;
-  width: 120%;
-  height: 5px;
-  background: linear-gradient(90deg, rgba(255, 90, 110, 0) 0%, rgba(255, 90, 110, 0.95) 45%, rgba(255, 255, 255, 0.95) 52%, rgba(255, 90, 110, 0) 100%);
-  transform: rotate(-14deg) scaleX(0);
-  transform-origin: left center;
-  filter: blur(0.4px);
-  animation: opClaw 0.5s 1.7s cubic-bezier(0.1, 1.2, 0.3, 1) both;
-  pointer-events: none;
-}
-@keyframes opClaw {
-  0% { transform: rotate(-14deg) scaleX(0); opacity: 0; }
-  40% { transform: rotate(-14deg) scaleX(1); opacity: 1; }
-  100% { transform: rotate(-14deg) scaleX(1); opacity: 0; }
-}
+
 .op-inner {
   position: relative;
   transform: translateY(-6%);
@@ -853,14 +944,6 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   margin-top: 1.1em;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0));
   animation: opRule 0.6s 2.2s both;
-}
-.op-credits {
-  margin-top: 0.8em;
-  font-size: calc(11px * var(--s));
-  letter-spacing: 0.3em;
-  color: rgba(255, 255, 255, 0.82);
-  font-weight: 700;
-  animation: opFade 0.5s 2.35s both;
 }
 @keyframes opFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes opRule { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
@@ -967,6 +1050,23 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 .chip.locked { opacity: 0.6; }
 .chip.locked::after { content: " 🔒"; font-size: 0.85em; }
 .hintline { font-size: calc(11px * var(--s)); color: var(--muted); line-height: 1.5; margin: 0; }
+/* Build 43: the recommended rule set, set apart from the rows it explains. */
+.hintline.recommended {
+  margin: 0 0 calc(2px * var(--s));
+  padding: calc(6px * var(--s)) calc(10px * var(--s));
+  border-radius: calc(10px * var(--s));
+  background: linear-gradient(180deg, #eafaff, #dcf4ff);
+  border: 1px solid #bfe8ff;
+  border-left: 4px solid #17a9df;
+  color: var(--ink-2);
+  font-weight: 800;
+}
+.hintline.tip {
+  margin: calc(-1px * var(--s)) 0 calc(2px * var(--s));
+  padding-left: calc(10px * var(--s));
+  border-left: 3px solid #ffd166;
+  color: var(--ink-2);
+}
 
 .stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(8px * var(--s)); }
 .stage-card {

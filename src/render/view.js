@@ -10,6 +10,14 @@ import { ARENA, CAMERA, FROZEN_CAM } from '../config.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/* Build 43: the camera runs every frame; these scratch vectors keep it from
+   handing the garbage collector a dozen new Vector3s a second. */
+const _pivot = new THREE.Vector3();
+const _wanted = new THREE.Vector3();
+const _look = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
 /** Shortest signed angle from a to b, in radians. */
 function angleDelta(a, b) {
   let d = b - a;
@@ -55,7 +63,9 @@ function skyTexture(top, bottom) {
  */
 function disposeGeometries(root) {
   root.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    // Build 43: geometry the stage shares (the unit box, the cached prop sizes)
+    // outlives the stage — disposing it would upload it again next match.
+    if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
     if (!o.material) return;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of mats) {
@@ -99,7 +109,15 @@ export class View {
   constructor(canvas) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Build 43: never render more pixels than the phone can push. An iPhone at
+    // devicePixelRatio 3 was drawing 9x the pixels of a 1x screen; the cap
+    // starts at 2 and steps down on its own if the frames get heavy.
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.pixelRatio = this.maxPixelRatio;
+    this.slowFrames = 0;
+    this.fastFrames = 0;
+    this.qualityDrops = 0;
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -174,7 +192,9 @@ export class View {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.pixelRatio > this.maxPixelRatio) this.pixelRatio = this.maxPixelRatio;
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // A wide lens is what makes the hall read as a place instead of a corridor.
@@ -604,7 +624,7 @@ export class View {
       this.aimSun(c.x, c.z);
     }
     const overhead = cameraMode === 'top' || f.frozen;
-    const pivot = new THREE.Vector3(f.x, f.y + (overhead ? 0.4 : CAMERA.lookHeight), f.z);
+    const pivot = _pivot.set(f.x, f.y + (overhead ? 0.4 : CAMERA.lookHeight), f.z);
     // Lead the chase a little in the direction of travel, so the space ahead is
     // on screen instead of the space already crossed.
     let leadX = 0;
@@ -630,8 +650,8 @@ export class View {
     if (overhead) {
       const dist = CAMERA.topBehind;
       const height = CAMERA.topHeight + this.camLift * 0.5;
-      wanted = new THREE.Vector3(pivot.x + Math.sin(this.camYaw) * dist, f.y + height, pivot.z + Math.cos(this.camYaw) * dist);
-      look = new THREE.Vector3(pivot.x + leadX * 0.5, f.y + 0.6, pivot.z + leadZ * 0.5);
+      wanted = _wanted.set(pivot.x + Math.sin(this.camYaw) * dist, f.y + height, pivot.z + Math.cos(this.camYaw) * dist);
+      look = _look.set(pivot.x + leadX * 0.5, f.y + 0.6, pivot.z + leadZ * 0.5);
       this.camDistWanted = dist;
     } else {
       // Collision first: how much of the boom is actually free?
@@ -639,7 +659,7 @@ export class View {
       // further back so the character does not fill it.
       const baseDist = (this.distanceOverride || CAMERA.distance) * (this.camera.aspect < 1 ? 1.2 : 1);
       const minDist = Math.min(baseDist, CAMERA.minDistance * (this.camera.aspect < 1 ? 1.12 : 1));
-      const dirFor = (pitch) => new THREE.Vector3(
+      const dirFor = (pitch) => _dir.set(
         Math.sin(this.camYaw) * Math.cos(pitch),
         Math.sin(pitch),
         Math.cos(this.camYaw) * Math.cos(pitch),
@@ -669,7 +689,7 @@ export class View {
       // Pull in immediately, ease back out: never a frame inside a wall.
       const rate = target < this.camDist ? 1 : Math.min(1, dt * 3.2);
       this.camDist += (target - this.camDist) * rate;
-      wanted = new THREE.Vector3(
+      wanted = _wanted.set(
         pivot.x + dir.x * this.camDist + leadX,
         pivot.y + dir.y * this.camDist + this.camLift,
         pivot.z + dir.z * this.camDist + leadZ,
@@ -716,7 +736,7 @@ export class View {
         }
         this.camDist = Math.max(this.camDist, Math.hypot(wanted.x - pivot.x, wanted.y - pivot.y, wanted.z - pivot.z));
       }
-      look = new THREE.Vector3(pivot.x + leadX * 0.55, pivot.y - 0.1, pivot.z + leadZ * 0.55);
+      look = _look.set(pivot.x + leadX * 0.55, pivot.y - 0.1, pivot.z + leadZ * 0.55);
     }
     // A slow, heavy follow: the camera trails, it does not stick.
     const k = 1 - Math.exp(-dt * (f.frozen ? 4.2 : CAMERA.followRate));
@@ -730,7 +750,7 @@ export class View {
     this.updateOcclusion(f.frozen ? null : player);
     // The fill rides with the camera: whichever side of a block we are looking
     // at stays readable, and the sun keeps owning the shadow.
-    this.fill.position.copy(this.camera.position).addScaledVector(new THREE.Vector3(0, 1, 0), 4);
+    this.fill.position.copy(this.camera.position).addScaledVector(_up, 4);
     this.fill.target.position.set(f.x, f.y + 1, f.z);
     this.fill.target.updateMatrixWorld();
     const lookK = 1 - Math.exp(-dt * (f.frozen ? 5 : 12));
@@ -802,6 +822,39 @@ export class View {
     this.stageView?.fadeLabels?.(this.camera);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera);
+    this.adaptQuality(dt);
+  }
+
+  /**
+   * Build 43: the resolution follows the phone. Two seconds of frames slower
+   * than 42 fps drop the pixel ratio a quarter step (2 -> 1.75 -> 1.5 -> 1.25);
+   * five calm seconds at 60 fps give it back, one step at a time. The look does
+   * not change, only how many pixels each one is drawn with.
+   */
+  adaptQuality(dt) {
+    if (!(dt > 0)) return;
+    if (dt > 0.024) {
+      this.slowFrames += 1;
+      this.fastFrames = 0;
+    } else if (dt < 0.0165) {
+      this.fastFrames += 1;
+      this.slowFrames = Math.max(0, this.slowFrames - 2);
+    } else {
+      this.slowFrames = Math.max(0, this.slowFrames - 1);
+      this.fastFrames = Math.max(0, this.fastFrames - 1);
+    }
+    if (this.slowFrames > 120 && this.pixelRatio > 1.26) {
+      this.pixelRatio = Math.max(1.25, Math.round((this.pixelRatio - 0.25) * 100) / 100);
+      this.slowFrames = 0;
+      this.qualityDrops += 1;
+      this.renderer.setPixelRatio(this.pixelRatio);
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    } else if (this.fastFrames > 360 && this.pixelRatio < this.maxPixelRatio - 0.01) {
+      this.pixelRatio = Math.min(this.maxPixelRatio, Math.round((this.pixelRatio + 0.25) * 100) / 100);
+      this.fastFrames = 0;
+      this.renderer.setPixelRatio(this.pixelRatio);
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
   }
 
   /**

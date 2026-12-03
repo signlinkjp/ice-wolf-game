@@ -5,9 +5,9 @@
  * Input, audio, online sync and the render loop meet here; the rules themselves
  * live in core/rules.js and never touch the DOM.
  */
-import { APP, ACTOR, CAMERA, CONTROLS, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, STORAGE, ONLINE } from './config.js';
+import { APP, ACTOR, CAMERA, CONTROLS, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, RESCUE, STORAGE, SWITCH, ONLINE } from './config.js';
 import { STAGE_BY_ID, STAGES, stageById } from './data/stages.js';
-import { createMatch, stepMatch, mulberry32, gimmickPhase, isWolfRole, canTransform } from './core/rules.js';
+import { createMatch, stepMatch, mulberry32, gimmickPhase, syncShutDoors, isWolfRole, canTransform } from './core/rules.js';
 import { brain } from './core/ai.js';
 import { floorCenter, isWalkable } from './core/geometry.js';
 import { i18n, t, stampText, STAMP_IDS } from './i18n.js';
@@ -16,17 +16,14 @@ import { iap } from './iap.js';
 import { UI } from './ui.js';
 import { View } from './render/view.js';
 import {
-  applySnapshot,
   checkConfig,
-  hostCheck,
   interpolateRemotes,
   makeRoomCode,
   normalizeCode,
   readOnlineConfig,
-  RealtimeTransport,
-  snapshotOf,
   validCode,
 } from './online.js';
+import { OnlineSession } from './net/session.js';
 
 /* ------------------------------------------------------------------ */
 /* settings                                                            */
@@ -120,6 +117,11 @@ class App {
     this.toastAt = 0;
     this.openingSeen = false;
     this.lastAnnounce = null;
+    // Build 43: the hold gauge's own state (what is filling, how far, and how
+    // long the 100% frame stays up after the hold ends).
+    this.gaugeKind = null;
+    this.gaugeRatio = 0;
+    this.gaugeUntil = 0;
 
     const canvas = document.getElementById('scene');
     this.view = new View(canvas);
@@ -208,10 +210,17 @@ class App {
     this.view.startOpening(this.stage);
     this.ui.showOpening();
     this.openingStart = performance.now();
+    // Build 43: the title ends on the clock it started on, not on the next
+    // rendered frame. On a slow device the frame that first sees t > 3.2 s can
+    // land half a second late, and the opening grew with it.
+    clearTimeout(this.openingTimer);
+    this.openingTimer = setTimeout(() => this.skipOpening(), 3250);
   }
 
   skipOpening() {
     if (this.phase !== 'opening') return;
+    clearTimeout(this.openingTimer);
+    this.openingTimer = null;
     this.phase = 'menu';
     // The stage is already built under the title: rebuilding it here cost a
     // second on a slow GPU, so the menu seemed to ignore a tap.
@@ -308,6 +317,13 @@ class App {
     this.stage = stageById(this.settings.stage);
     const seed = typeof opts === 'object' && opts.seed ? opts.seed : undefined;
     this.match = createMatch(this.stage, this.settings, { seed });
+    // Build 43: an online guest plays the body the host gave it. Rotating the
+    // list puts that body at local index 0 so the camera, the HUD and the stick
+    // all mean the same thing they do offline; every seat keeps its own id.
+    if (opts && typeof opts.localSeat === 'number' && opts.localSeat > 0) {
+      const i = this.match.actors.findIndex((a) => a.seat === opts.localSeat);
+      if (i > 0) this.match.actors = [...this.match.actors.slice(i), ...this.match.actors.slice(0, i)];
+    }
     this.match.spectateSeat = null;
     // Build 41: the match owns this kickoff's layout (random stairs, warps,
     // gates, switch spots, the park's maze and rides), so the view, the AI and
@@ -340,6 +356,10 @@ class App {
 
   beginCountdown() {
     if (this.phase !== 'brief') return;
+    // Build 43: the guests start their countdown when the host does, not when
+    // each of them happened to tap 準備OK — otherwise a guest stood frozen on
+    // the spawn for as long as it took the host to read the brief.
+    if (this.online && this.online.role === 'host') this.online.broadcast('begin', {});
     this.phase = 'countdown';
     this.countdown = MATCH.countdownSeconds;
     this.countdownAt = performance.now();
@@ -361,6 +381,7 @@ class App {
     saveRecord(this.record);
     this.ui.showResult(m);
     this.ui.hideWinner();
+    this.hideHoldGauge();
     if (this.online && this.online.role === 'host') this.online.broadcastEnd(m);
   }
 
@@ -372,6 +393,7 @@ class App {
     this.ui.hideAll();
     this.ui.clearCpuLog();
     this.ui.showMenu();
+    this.hideHoldGauge();
     this.view.endOpening();
     this.view.lookAtOther = null;
     this.view.lastMatch = null;
@@ -583,11 +605,31 @@ class App {
     this.hold[key] = on;
     if (on) {
       audio.unlock();
-      if (key === 'action' && this.phase === 'play' && this.match && this.ui.nearAction(this.match)?.kind === 'escape') {
-        // Buffer a quick tap across render frames and 10 Hz guest input sends.
-        this.escapeUntil = performance.now() + 350;
+      if (key === 'action' && this.phase === 'play' && this.match) {
+        const near = this.ui.nearAction(this.match);
+        if (near?.kind === 'escape') {
+          // Buffer a quick tap across render frames and 10 Hz guest input sends.
+          this.escapeUntil = performance.now() + 350;
+        }
+        // Build 43: the gauge answers the press itself, one frame before the
+        // rules have created the hold — the thumb gets its feedback at once.
+        if (near && near.kind !== 'escape') {
+          this.gaugeKind = near.kind;
+          this.gaugeRatio = 0;
+          this.gaugeUntil = performance.now() + 260;
+          this.ui.setHoldGauge({ ratio: 0, kind: near.kind });
+        }
+        this.vibrate(10);
       }
     }
+  }
+
+  /** Clear the gauge the moment the HUD goes away (menu, result, exit). */
+  hideHoldGauge() {
+    this.gaugeKind = null;
+    this.gaugeRatio = 0;
+    this.gaugeUntil = 0;
+    this.ui.setHoldGauge(null);
   }
 
   tapWolf() {
@@ -770,7 +812,7 @@ class App {
     if (this.online && this.online.role === 'host') {
       for (const seatInfo of this.online.room.seats) {
         if (seatInfo.seat === 0 || seatInfo.clientId === this.online.clientId) continue;
-        const input = this.online.inputs.get(seatInfo.seat);
+        const input = this.online.inputFor(seatInfo.seat);
         inputs[seatInfo.seat] = input ? { ...input } : { remote: true };
       }
     }
@@ -791,6 +833,7 @@ class App {
         this.online.sendSnapshot(m);
       }
       this.online.checkGuests(m);
+      this.online.tick();
     }
 
     this.view.updateActors(m, dt);
@@ -801,7 +844,10 @@ class App {
 
   stepGuest(dt, now) {
     const m = this.match;
-    const input = this.playerInput()[0] || {};
+    // Build 43: the guest's body is not seat 0 on the host's phone. playerInput
+    // keys its answer by the local actor's own seat, so read that key.
+    const me = m.actors[0];
+    const input = this.playerInput()[me.seat] || {};
     this.applyFrozenPan(dt);
     // Prediction: the local seat moves on the finger.
     const p = m.actors[0];
@@ -821,8 +867,12 @@ class App {
         p.moving = false;
       }
     }
-    interpolateRemotes(m, dt, 0);
+    interpolateRemotes(m, dt, me.seat);
     m.elapsed += dt;
+    // The guest does not run the rules, but the rink's own state (the school
+    // shutters that are down right now) still has to follow the clock.
+    m.lastGimmick = gimmickPhase(m);
+    syncShutDoors(m, m.lastGimmick);
 
     if (now - this.inputAt > 1000 / ONLINE.inputHz) {
       this.inputAt = now;
@@ -863,14 +913,35 @@ class App {
     const m = this.match;
     if (!m) return;
     const p = m.actors[0];
-    // Action ring: rescue or switch progress, whichever is running.
+    // Action ring: rescue or switch progress, whichever is running. The same
+    // ratio feeds the big gauge above the thumb, so both can never disagree.
     let ratio = 0;
-    if (p.rescueHold) ratio = p.rescueHold.t / 1.2;
-    else if (p.switchHold) {
-      const sw = m.switches[p.switchHold.id];
-      ratio = p.switchHold.t / (sw && sw.trap ? 1.6 : 1.6);
+    let kind = null;
+    if (p.rescueHold) {
+      ratio = p.rescueHold.t / RESCUE.seconds;
+      kind = 'rescue';
+    } else if (p.switchHold) {
+      ratio = p.switchHold.t / SWITCH.holdSeconds;
+      kind = 'switch';
     }
-    this.ui.setActionProgress(ratio);
+    this.ui.setActionProgress(kind ? ratio : 0);
+    const now = performance.now();
+    if (kind) {
+      this.gaugeKind = kind;
+      this.gaugeRatio = ratio;
+      // A finished hold keeps the gauge on screen for a moment at 100%, which
+      // is the "it worked" the thumb feels.
+      this.gaugeUntil = now + (ratio >= 1 ? 320 : 180);
+      this.ui.setHoldGauge({ ratio, kind });
+    } else if (this.gaugeKind && this.hold.action && now < this.gaugeUntil + 600) {
+      // Still under the thumb, but the rules have not picked it up (a step off
+      // the switch, say): show what is left of the last frame.
+      this.ui.setHoldGauge({ ratio: this.gaugeRatio || 0, kind: this.gaugeKind });
+    } else if (now > this.gaugeUntil) {
+      this.gaugeKind = null;
+      this.gaugeRatio = 0;
+      this.ui.setHoldGauge(null);
+    }
     // Build 37: no automatic switch to another character. The camera stays on
     // the frozen player and pans with the stick, so only a manual ‹ › target
     // (or CAM to come home) sets a spectator seat.
@@ -1139,13 +1210,14 @@ class App {
   }
 
   startOnlineMatch() {
-    if (!this.online) return;
-    if (this.online.role === 'host') {
-      const payload = this.online.startPayload(this.stage.id, this.settings);
-      this.online.broadcast('start', payload);
-      this.startMatch({ seed: payload.seed });
-      this.online.attachHost(this.match);
-    }
+    if (!this.online || this.online.role !== 'host') return;
+    // Build 43: one round per press. A double tap used to send a second start,
+    // which rebuilt the rink under everybody who had already accepted.
+    if (this.phase !== 'menu') return;
+    const payload = this.online.startPayload(this.stage.id, this.settings);
+    this.online.broadcast('start', payload);
+    this.startMatch({ seed: payload.seed });
+    this.online.attachHost(this.match);
   }
 
   sendStamp(id) {
@@ -1162,275 +1234,6 @@ class App {
 /* ------------------------------------------------------------------ */
 /* online session                                                      */
 /* ------------------------------------------------------------------ */
-
-class OnlineSession {
-  constructor(app, { cfg, code, host }) {
-    this.app = app;
-    this.cfg = cfg;
-    this.code = normalizeCode(code);
-    this.role = host ? 'host' : 'guest';
-    this.clientId = this.makeId();
-    this.room = {
-      code: this.code,
-      isHost: host,
-      seats: [{ seat: 0, clientId: this.clientId, name: app.playerName(), host: true }],
-    };
-    this.live = true;
-    this.inputs = new Map();
-    this.lastSnapshot = 0;
-    this.lastStamp = 0;
-    this.stampCount = 0;
-    this.transport = null;
-    this.hostId = host ? this.clientId : null;
-    this.roomSentAt = 0;
-    this.collected = new Map([[this.clientId, { clientId: this.clientId, name: app.playerName(), joinedAt: 0 }]]);
-  }
-
-  makeId() {
-    const bytes = new Uint8Array(8);
-    (window.crypto || {}).getRandomValues?.(bytes);
-    return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') || `c${Date.now()}`;
-  }
-
-  async connect() {
-    this.transport = new RealtimeTransport({
-      url: this.cfg.url,
-      key: this.cfg.key,
-      code: this.code,
-      clientId: this.clientId,
-      onMessage: (msg) => this.onMessage(msg),
-      onOpen: () => this.onOpen(),
-      onClose: () => {
-        if (this.app.phase === 'play') {
-          this.app.ui.toast(t('online.hostLost'), 'bad');
-          this.app.toMenu();
-        }
-      },
-    });
-    try {
-      await this.transport.connect();
-      return true;
-    } catch {
-      this.live = false;
-      return false;
-    }
-  }
-
-  onOpen() {
-    this.transport.track({ name: this.app.playerName(), seat: this.room.seats[0].seat });
-    if (this.role === 'host') this.sendRoom();
-  }
-
-  onMessage(msg) {
-    const payload = msg.payload || {};
-    if (msg.event === 'presence_state' || msg.event === 'presence_diff') {
-      this.collectPresence(payload);
-      return;
-    }
-    if (msg.event === 'broadcast' && payload.event) {
-      this.onBroadcast(payload.event, payload.payload || {});
-    }
-  }
-
-  collectPresence(payload) {
-    if (payload.joins) {
-      for (const [id, entry] of Object.entries(payload.joins)) {
-        const meta = (entry.metas && entry.metas[0]) || {};
-        this.collected.set(id, { clientId: id, name: meta.name || 'P', joinedAt: Date.now() });
-      }
-    }
-    if (payload.leaves) {
-      for (const id of Object.keys(payload.leaves)) this.collected.delete(id);
-    }
-    if (payload.presences && Object.keys(payload.presences).length) {
-      for (const [id, entry] of Object.entries(payload.presences)) {
-        const meta = (entry.metas && entry.metas[0]) || {};
-        if (!this.collected.has(id)) this.collected.set(id, { clientId: id, name: meta.name || 'P', joinedAt: Date.now() });
-      }
-    }
-    const entries = [...this.collected.values()];
-    const hostId = this.hostId || entries[0]?.clientId;
-    const seats = entries
-      .sort((a, b) => (a.clientId === hostId ? -1 : b.clientId === hostId ? 1 : a.joinedAt - b.joinedAt))
-      .slice(0, ONLINE.maxPlayers)
-      .map((e, i) => ({ seat: i, clientId: e.clientId, name: e.name, host: e.clientId === hostId }));
-    this.room.seats = seats;
-    this.room.isHost = this.role === 'host' || hostId === this.clientId;
-    if (this.room.isHost && this.role === 'guest') {
-      // Host takeover: keep the room alive rather than freezing everyone.
-      this.role = 'host';
-    }
-    if (this.role === 'host') this.sendRoom();
-    this.app.ui.refreshOnline();
-  }
-
-  sendRoom() {
-    if (!this.role || this.role !== 'host') return;
-    const now = performance.now();
-    if (now - this.roomSentAt < 500) return;
-    this.roomSentAt = now;
-    this.transport.broadcast('room', {
-      code: this.code,
-      seats: this.room.seats,
-      stageId: this.app.stage.id,
-      settings: this.app.settings,
-    });
-  }
-
-  onBroadcast(event, payload) {
-    switch (event) {
-      case 'room':
-        if (this.role !== 'guest') return;
-        if (payload.code && payload.code !== this.code) return;
-        this.room.seats = payload.seats || this.room.seats;
-        this.room.isHost = false;
-        this.hostId = (payload.seats?.find((s) => s.host) || {}).clientId || this.hostId;
-        this.app.ui.refreshOnline();
-        break;
-      case 'start':
-        if (this.role !== 'guest') return;
-        this.applyStart(payload);
-        break;
-      case 'input':
-        if (this.role !== 'host') return;
-        this.inputs.set(payload.seat, payload.input);
-        break;
-      case 'snapshot':
-        if (this.role !== 'guest' || !this.app.match) return;
-        this.lastSnapshot = performance.now();
-        applySnapshot(this.app.match, payload, { localSeat: 0 });
-        if (payload.win) this.app.match.phase = 'result';
-        break;
-      case 'stamp':
-        if (payload.stampId) {
-          this.app.ui.showStamp(stampText(payload.stampId, this.app.settings.language), payload.sender || '');
-          audio.play('stamp');
-        }
-        break;
-      case 'event':
-        if (this.role !== 'guest' || !this.app.match) return;
-        if (payload.ev) this.app.match.events.push(payload.ev);
-        break;
-      case 'end':
-        if (this.role === 'guest') {
-          this.app.ui.toast(t('online.hostLost'), 'bad');
-          this.app.toMenu();
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  sendInput(input) {
-    if (!this.role || !this.transport) return;
-    if (this.role === 'host') return;
-    this.transport.broadcast('input', { seat: 0, input });
-  }
-
-  sendSnapshot(match) {
-    if (this.role !== 'host') return;
-    this.transport.broadcast('snapshot', snapshotOf(match));
-  }
-
-  broadcast(event, payload) {
-    this.transport?.broadcast(event, payload);
-  }
-
-  broadcastEvent(ev) {
-    // Guests do not run the rules, so the host relays each event for their
-    // notices (centre for their own seat, upper-left for everyone else's).
-    if (this.role !== 'host') return;
-    this.transport?.broadcast('event', { ev });
-  }
-
-  broadcastEnd(match) {
-    this.broadcast('end', { win: match.win });
-  }
-
-  sendStamp(id) {
-    const now = performance.now();
-    if (now - this.lastStamp < ONLINE.stampCooldownMs || this.stampCount > ONLINE.stampBudget) return false;
-    this.lastStamp = now;
-    this.stampCount += 1;
-    this.broadcast('stamp', { stampId: id, sender: this.app.playerName() });
-    this.app.ui.showStamp(stampText(id, this.app.settings.language), this.app.playerName());
-    audio.play('stamp');
-    return true;
-  }
-
-  startPayload(stageId, settings) {
-    const seed = (Math.floor(Math.random() * 0xffffff) ^ Date.now()) >>> 0;
-    return {
-      stageId,
-      playerCount: settings.players,
-      wolfCount: settings.wolves,
-      switchCount: settings.switches,
-      correct: settings.correct,
-      matchSeconds: settings.duration,
-      escape: settings.escape,
-      trap: settings.trap,
-      seed,
-      roster: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((seat) => ({ seat })),
-      startAt: Date.now(),
-    };
-  }
-
-  applyStart(payload) {
-    const stage = stageById(payload.stageId);
-    if (stage.pro && !this.app.pro) {
-      this.app.ui.toast(t('online.proStage'), 'warn');
-      this.app.toMenu();
-      return;
-    }
-    this.app.settings = {
-      ...this.app.settings,
-      players: payload.playerCount,
-      wolves: payload.wolfCount,
-      switches: payload.switchCount,
-      correct: payload.correct,
-      duration: payload.matchSeconds,
-      escape: payload.escape,
-      trap: payload.trap,
-    };
-    this.app.stage = stage;
-    this.app.startMatch({ seed: payload.seed });
-    this.role = 'guest';
-    this.lastSnapshot = performance.now();
-  }
-
-  attachHost(match) {
-    this.role = 'host';
-    this.hostId = this.clientId;
-    this.match = match;
-  }
-
-  checkGuests(match) {
-    const now = performance.now();
-    void now;
-    // A guest whose input stack is stale is simply not moving; nothing to do.
-    void match;
-  }
-
-  checkHost(match, now) {
-    if (this.role !== 'guest') return;
-    const age = (now - this.lastSnapshot) / 1000;
-    const state = hostCheck({ hostSeatAlive: true, lastSnapshotAge: age, secondsLeft: 12, hasNextSeat: false });
-    if (state === 'end' || age > 12) {
-      if (!this.ended) {
-        this.ended = true;
-        this.app.ui.toast(t('online.hostLost'), 'bad');
-        this.app.toMenu();
-      }
-    }
-  }
-
-  leave() {
-    this.transport?.close();
-    this.transport = null;
-    this.app.ui.refreshOnline();
-  }
-}
 
 /* ------------------------------------------------------------------ */
 

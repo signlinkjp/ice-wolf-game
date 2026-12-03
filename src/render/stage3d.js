@@ -52,8 +52,52 @@ function brighten(hex, k) {
   return new THREE.Color(c.r * k, c.g * k, c.b * k);
 }
 
+/**
+ * Build 43: the walls, caps, plinths, pilasters and props of a stage are about
+ * a thousand boxes, and every one of them used to bring its own BoxGeometry
+ * (about 900 unique geometries per match, each uploaded to the GPU on the
+ * first frame). A box's UVs are 0..1 on every face whatever its size, so one
+ * unit cube scaled by the mesh is the same picture with one hundredth of the
+ * memory — and a stage switch no longer throws a thousand buffers away.
+ *
+ * `userData.shared` tells the stage teardown (`disposeGeometries`) to keep it:
+ * the next match still needs it.
+ */
+const unitBox = new THREE.BoxGeometry(1, 1, 1);
+unitBox.userData.shared = true;
+const boxGeometryCache = new Map();
+/**
+ * Any other repeated shape (a switch's torus, the ferris wheel's spokes, the
+ * ridge's cones, the aquarium's fish) is cached by its own arguments too.
+ * `userData.shared` keeps the stage teardown from disposing it.
+ */
+const shapeCache = new Map();
+function cachedGeometry(key, make) {
+  let geo = shapeCache.get(key);
+  if (!geo) {
+    geo = make();
+    geo.userData.shared = true;
+    shapeCache.set(key, geo);
+  }
+  return geo;
+}
+
+function geoBox(w, h, d) {
+  if (w === 1 && h === 1 && d === 1) return unitBox;
+  const key = `${w}|${h}|${d}`;
+  let geo = boxGeometryCache.get(key);
+  if (!geo) {
+    geo = new THREE.BoxGeometry(w, h, d);
+    geo.userData.shared = true;
+    boxGeometryCache.set(key, geo);
+  }
+  return geo;
+}
+
 function box(w, h, d, material, { cast = true, receive = true } = {}) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  const m = new THREE.Mesh(unitBox, material);
+  // Positions are set by every caller; the size lives in the scale.
+  m.scale.set(w, h, d);
   m.castShadow = cast;
   m.receiveShadow = receive;
   return m;
@@ -128,7 +172,7 @@ function makeFloors(stage) {
 
   for (const floor of [1, 2]) {
     for (const r of floorRects(stage, floor)) {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.6, r.d), floor === 2 ? upper : ice);
+      const slab = new THREE.Mesh(geoBox(r.w, 0.6, r.d), floor === 2 ? upper : ice);
       slab.position.set(r.x, -0.3, r.z);
       slab.receiveShadow = true;
       slab.castShadow = false;
@@ -159,18 +203,18 @@ function makeFloors(stage) {
     for (const r of floorRects(stage, floor)) {
       const size = Math.min(r.w, r.d) * 0.2;
       if (size < 1.4) continue;
-      const circle = new THREE.Mesh(new THREE.RingGeometry(size * 0.92, size, 48), markMat);
+      const circle = new THREE.Mesh(cachedGeometry('Ring|size * 0.92, size, 48', () => new THREE.RingGeometry(size * 0.92, size, 48)), markMat);
       circle.rotation.x = -Math.PI / 2;
       circle.position.set(r.x, 0.015, r.z);
       group.add(circle);
       for (const dir of [-1, 1]) {
-        const band = new THREE.Mesh(new THREE.PlaneGeometry(1.1, r.d * 0.78), markMat);
+        const band = new THREE.Mesh(cachedGeometry('Plane|1.1, r.d * 0.78', () => new THREE.PlaneGeometry(1.1, r.d * 0.78)), markMat);
         band.rotation.x = -Math.PI / 2;
         band.position.set(r.x + dir * r.w * 0.22, 0.015, r.z);
         group.add(band);
       }
       const label = new THREE.Mesh(
-        new THREE.PlaneGeometry(6.4, 3.2),
+        cachedGeometry('Plane|6.4, 3.2', () => new THREE.PlaneGeometry(6.4, 3.2)),
         new THREE.MeshBasicMaterial({
           map: cachedLabel(`${floor}F`, 'rgba(255,255,255,0.92)', 'rgba(8,26,46,0.22)'),
           transparent: true,
@@ -319,7 +363,7 @@ function makeRidge(stage) {
   for (let i = 0; i < 12; i += 1) {
     const z = ARENA.minZ + ((i + 0.5) / 12) * length;
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.0 + (i % 3) * 0.24, 2.4 + (i % 4) * 0.8, 5),
+      cachedGeometry('Cone|1.0 + (i % 3) * 0.24, 2.4 + (i % 4) * 0.8, 5', () => new THREE.ConeGeometry(1.0 + (i % 3) * 0.24, 2.4 + (i % 4) * 0.8, 5)),
       i % 2 ? snow : mat,
     );
     cone.position.set((i % 2 ? 0.5 : -0.6), height - 0.3, z);
@@ -363,7 +407,7 @@ function makeStairs(stage) {
       const post = box(0.2, 3.0, 0.2, railMat);
       post.position.set(sx * 1.35, 1.5, 0);
       g.add(post);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), glow(MARK.amberSoft, 0.95));
+      const cap = new THREE.Mesh(cachedGeometry('Sphere|0.16, 10, 8', () => new THREE.SphereGeometry(0.16, 10, 8)), glow(MARK.amberSoft, 0.95));
       cap.position.set(sx * 1.35, 3.1, 0);
       g.add(cap);
     }
@@ -371,12 +415,12 @@ function makeStairs(stage) {
     lintel.position.set(0, 3.05, 0);
     g.add(lintel);
     // A warm ring on the ice: this is the zone that carries you.
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.8, 34), marker);
+    const ring = new THREE.Mesh(cachedGeometry('Ring|1.25, 1.8, 34', () => new THREE.RingGeometry(1.25, 1.8, 34)), marker);
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(0, 0.03, 0);
     g.add(ring);
     for (const [ax, size] of [[-1.9, 0.3], [-1.25, 0.38]]) {
-      const chevron = new THREE.Mesh(new THREE.ConeGeometry(size, size * 1.7, 3), arrow);
+      const chevron = new THREE.Mesh(cachedGeometry('Cone|size, size * 1.7, 3', () => new THREE.ConeGeometry(size, size * 1.7, 3)), arrow);
       chevron.rotation.x = Math.PI / 2;
       chevron.position.set(ax, 0.16, 0);
       g.add(chevron);
@@ -401,7 +445,7 @@ function makePads(stage) {
 
   const ringFor = (color, radius = 1.25) => {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(radius * 0.74, radius, 32),
+      cachedGeometry('Ring|radius * 0.74, radius, 32', () => new THREE.RingGeometry(radius * 0.74, radius, 32)),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }),
     );
     ring.rotation.x = -Math.PI / 2;
@@ -412,13 +456,13 @@ function makePads(stage) {
     const g = new THREE.Group();
     const ring = ringFor(stage.palette.accent2);
     const inner = new THREE.Mesh(
-      new THREE.CircleGeometry(0.85, 24),
+      cachedGeometry('Circle|0.85, 24', () => new THREE.CircleGeometry(0.85, 24)),
       new THREE.MeshBasicMaterial({ color: stage.palette.accent2, transparent: true, opacity: 0.16, depthWrite: false }),
     );
     inner.rotation.x = -Math.PI / 2;
     for (const dx of [-0.28, 0.28]) {
       const chev = new THREE.Mesh(
-        new THREE.ConeGeometry(0.26, 0.5, 3),
+        cachedGeometry('Cone|0.26, 0.5, 3', () => new THREE.ConeGeometry(0.26, 0.5, 3)),
         new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false }),
       );
       chev.rotation.x = -Math.PI / 2;
@@ -448,15 +492,15 @@ function makeWarps(stage) {
   for (const warp of stage.warps) {
     const g = new THREE.Group();
     const outer = new THREE.Mesh(
-      new THREE.RingGeometry(1.05, 1.3, 40),
+      cachedGeometry('Ring|1.05, 1.3, 40', () => new THREE.RingGeometry(1.05, 1.3, 40)),
       new THREE.MeshBasicMaterial({ color: MARK.magenta, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
     );
     const inner = new THREE.Mesh(
-      new THREE.RingGeometry(0.6, 0.8, 32),
+      cachedGeometry('Ring|0.6, 0.8, 32', () => new THREE.RingGeometry(0.6, 0.8, 32)),
       new THREE.MeshBasicMaterial({ color: MARK.violet, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }),
     );
     const core = new THREE.Mesh(
-      new THREE.CircleGeometry(0.58, 28),
+      cachedGeometry('Circle|0.58, 28', () => new THREE.CircleGeometry(0.58, 28)),
       new THREE.MeshBasicMaterial({ color: '#7b2bff', transparent: true, opacity: 0.5, depthWrite: false }),
     );
     outer.rotation.x = -Math.PI / 2;
@@ -466,12 +510,12 @@ function makeWarps(stage) {
     inner.position.y = 0.03;
     core.position.y = 0.02;
     const column = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 1.2, 2.9, 20, 1, true),
+      cachedGeometry('Cylinder|0.95, 1.2, 2.9, 20, 1, true', () => new THREE.CylinderGeometry(0.95, 1.2, 2.9, 20, 1, true)),
       new THREE.MeshBasicMaterial({ color: MARK.magenta, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
     );
     column.position.y = 1.45;
     const aura = new THREE.Mesh(
-      new THREE.RingGeometry(1.5, 1.9, 36),
+      cachedGeometry('Ring|1.5, 1.9, 36', () => new THREE.RingGeometry(1.5, 1.9, 36)),
       new THREE.MeshBasicMaterial({ color: MARK.violet, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
     );
     aura.rotation.x = -Math.PI / 2;
@@ -479,7 +523,7 @@ function makeWarps(stage) {
     const sparks = [];
     for (let i = 0; i < 8; i += 1) {
       const spark = new THREE.Mesh(
-        new THREE.SphereGeometry(0.085, 6, 5),
+        cachedGeometry('Sphere|0.085, 6, 5', () => new THREE.SphereGeometry(0.085, 6, 5)),
         new THREE.MeshBasicMaterial({ color: '#ffb3f0', transparent: true, opacity: 0.9, depthWrite: false }),
       );
       const angle = (i / 8) * Math.PI * 2;
@@ -526,46 +570,46 @@ function makeSwitch(stage, spot, labels, shared) {
   const group = new THREE.Group();
   // A dark bronze plinth and a gold ring lift the switch off the white ice.
   const plinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.02, 1.12, 0.18, 22),
+    cachedGeometry('Cylinder|1.02, 1.12, 0.18, 22', () => new THREE.CylinderGeometry(1.02, 1.12, 0.18, 22)),
     shared.plinth,
   );
   plinth.position.y = 0.09;
-  const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.08, 8, 32), glow(MARK.gold, 0.92));
+  const goldRing = new THREE.Mesh(cachedGeometry('Torus|1.0, 0.08, 8, 32', () => new THREE.TorusGeometry(1.0, 0.08, 8, 32)), glow(MARK.gold, 0.92));
   goldRing.rotation.x = -Math.PI / 2;
   goldRing.position.y = 0.2;
-  const floorRing = new THREE.Mesh(new THREE.RingGeometry(1.18, 1.52, 34), glow(MARK.gold, 0.34));
+  const floorRing = new THREE.Mesh(cachedGeometry('Ring|1.18, 1.52, 34', () => new THREE.RingGeometry(1.18, 1.52, 34)), glow(MARK.gold, 0.34));
   floorRing.rotation.x = -Math.PI / 2;
   floorRing.position.y = 0.02;
   // Thick pillar with a warm rim, not a thin cyan stick.
   const pillar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.35, 0.42, 1.05, 14),
+    cachedGeometry('Cylinder|0.35, 0.42, 1.05, 14', () => new THREE.CylinderGeometry(0.35, 0.42, 1.05, 14)),
     shared.pillar,
   );
   pillar.position.y = 0.72;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 8, 20), glow(MARK.goldBright, 0.85));
+  const rim = new THREE.Mesh(cachedGeometry('Torus|0.42, 0.055, 8, 20', () => new THREE.TorusGeometry(0.42, 0.055, 8, 20)), glow(MARK.goldBright, 0.85));
   rim.rotation.x = -Math.PI / 2;
   rim.position.y = 0.3;
   const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.46, 0.46, 0.16, 16),
+    cachedGeometry('Cylinder|0.46, 0.46, 0.16, 16', () => new THREE.CylinderGeometry(0.46, 0.46, 0.16, 16)),
     shared.collar,
   );
   collar.position.y = 1.26;
   // The big amber lamp and its halo: findable across the hall.
   const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.36, 0.42, 0.36, 16),
+    cachedGeometry('Cylinder|0.36, 0.42, 0.36, 16', () => new THREE.CylinderGeometry(0.36, 0.42, 0.36, 16)),
     standard({ color: MARK.goldBright, emissive: '#ff9500', emissiveIntensity: 1.5, roughness: 0.25 }),
   );
   core.position.y = 1.52;
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.08, 8, 28), glow(MARK.gold, 0.85));
+  const halo = new THREE.Mesh(cachedGeometry('Torus|0.6, 0.08, 8, 28', () => new THREE.TorusGeometry(0.6, 0.08, 8, 28)), glow(MARK.gold, 0.85));
   halo.rotation.x = -Math.PI / 2;
   halo.position.y = 1.76;
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.3, 0.52, 2.7, 12, 1, true),
+    cachedGeometry('Cylinder|0.3, 0.52, 2.7, 12, 1, true', () => new THREE.CylinderGeometry(0.3, 0.52, 2.7, 12, 1, true)),
     new THREE.MeshBasicMaterial({ color: MARK.gold, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
   );
   beam.position.y = 2.55;
   const gem = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.24, 0),
+    cachedGeometry('Octahedron|0.24, 0', () => new THREE.OctahedronGeometry(0.24, 0)),
     new THREE.MeshBasicMaterial({ color: '#fff2c8', transparent: true, opacity: 0.97 }),
   );
   gem.position.y = 2.12;
@@ -616,23 +660,23 @@ function makeGate(stage, gate) {
   door.position.y = 1.55;
   // The EXIT plate, on both faces, so the way out is named from either side.
   const signMat = new THREE.MeshBasicMaterial({ map: cachedLabel('EXIT', '#ffffff', 'rgba(206,44,22,0.96)'), transparent: true });
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.8), signMat);
+  const sign = new THREE.Mesh(cachedGeometry('Plane|2.7, 0.8', () => new THREE.PlaneGeometry(2.7, 0.8)), signMat);
   sign.position.set(0, 3.45, 0.52);
-  const signBack = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.8), signMat.clone());
+  const signBack = new THREE.Mesh(cachedGeometry('Plane|2.7, 0.8', () => new THREE.PlaneGeometry(2.7, 0.8)), signMat.clone());
   signBack.position.set(0, 3.45, -0.52);
   signBack.rotation.y = Math.PI;
   // A light bar along the lintel: the state of the gate reads from any angle,
   // even when the EXIT plate itself is edge-on.
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(side + 0.4, 0.16, 1.0), glow(MARK.red, 1));
+  const lintel = new THREE.Mesh(geoBox(side + 0.4, 0.16, 1.0), glow(MARK.red, 1));
   lintel.position.set(0, 3.76, 0);
   const lamps = [];
   for (const sx of [-1, 1]) {
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), glow(MARK.red, 1));
+    const lamp = new THREE.Mesh(cachedGeometry('Sphere|0.17, 10, 8', () => new THREE.SphereGeometry(0.17, 10, 8)), glow(MARK.red, 1));
     lamp.position.set(sx * (side / 2), 3.0, 0.5);
     lamps.push(lamp);
     group.add(lamp);
   }
-  const floorRing = new THREE.Mesh(new THREE.RingGeometry(1.85, 2.3, 34), glow(MARK.red, 0.4));
+  const floorRing = new THREE.Mesh(cachedGeometry('Ring|1.85, 2.3, 34', () => new THREE.RingGeometry(1.85, 2.3, 34)), glow(MARK.red, 0.4));
   floorRing.rotation.x = -Math.PI / 2;
   floorRing.position.y = 0.03;
   group.add(left, right, top, door, sign, signBack, floorRing, lintel);
@@ -653,7 +697,7 @@ function prop(stage, p) {
     case 'icicle': {
       for (let i = 0; i < (p.n || 4); i += 1) {
         const cone = new THREE.Mesh(
-          new THREE.ConeGeometry(0.22 + (i % 3) * 0.06, 1.1 + (i % 2) * 0.6, 6),
+          cachedGeometry('Cone|0.22 + (i % 3) * 0.06, 1.1 + (i % 2) * 0.6, 6', () => new THREE.ConeGeometry(0.22 + (i % 3) * 0.06, 1.1 + (i % 2) * 0.6, 6)),
           standard({ color: '#dff4ff', roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.85 }),
         );
         cone.position.set((i % 3) * 0.5 - 0.5, 2.6 - i * 0.1, Math.floor(i / 3) * 0.5);
@@ -663,28 +707,28 @@ function prop(stage, p) {
       break;
     }
     case 'flag': {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 8), standard({ color: '#8899aa' }));
+      const pole = new THREE.Mesh(cachedGeometry('Cylinder|0.06, 0.06, 3.2, 8', () => new THREE.CylinderGeometry(0.06, 0.06, 3.2, 8)), standard({ color: '#8899aa' }));
       pole.position.y = 1.6;
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.6), new THREE.MeshBasicMaterial({ color: accent2, side: THREE.DoubleSide }));
+      const flag = new THREE.Mesh(cachedGeometry('Plane|1.1, 0.6', () => new THREE.PlaneGeometry(1.1, 0.6)), new THREE.MeshBasicMaterial({ color: accent2, side: THREE.DoubleSide }));
       flag.position.set(0.58, 2.8, 0);
       g.add(pole, flag);
       break;
     }
     case 'crystal': {
-      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), standard({ color: accent, emissive: accent, emissiveIntensity: 0.3, roughness: 0.1, transparent: true, opacity: 0.85 }));
+      const c = new THREE.Mesh(cachedGeometry('Octahedron|0.55, 0', () => new THREE.OctahedronGeometry(0.55, 0)), standard({ color: accent, emissive: accent, emissiveIntensity: 0.3, roughness: 0.1, transparent: true, opacity: 0.85 }));
       c.position.y = 0.95;
       c.scale.y = 1.5;
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.18, 10), standard({ color: '#e8f7ff', roughness: 0.7 }));
+      const base = new THREE.Mesh(cachedGeometry('Cylinder|0.7, 0.85, 0.18, 10', () => new THREE.CylinderGeometry(0.7, 0.85, 0.18, 10)), standard({ color: '#e8f7ff', roughness: 0.7 }));
       base.position.y = 0.09;
       g.add(c, base);
       g.userData.spin = c;
       break;
     }
     case 'tank': {
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.2, 3.0), new THREE.MeshStandardMaterial({ color: '#1fd0e0', transparent: true, opacity: 0.3, roughness: 0.1 }));
+      const glass = new THREE.Mesh(geoBox(0.5, 3.2, 3.0), new THREE.MeshStandardMaterial({ color: '#1fd0e0', transparent: true, opacity: 0.3, roughness: 0.1 }));
       glass.position.y = 1.9;
       for (let i = 0; i < 5; i += 1) {
-        const fish = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.4, 5), new THREE.MeshBasicMaterial({ color: accent2 }));
+        const fish = new THREE.Mesh(cachedGeometry('Cone|0.11, 0.4, 5', () => new THREE.ConeGeometry(0.11, 0.4, 5)), new THREE.MeshBasicMaterial({ color: accent2 }));
         fish.rotation.z = Math.PI / 2;
         fish.position.set(0, 0.9 + i * 0.5, -1 + (i % 3));
         g.add(fish);
@@ -694,14 +738,14 @@ function prop(stage, p) {
     }
     case 'coral': {
       for (let i = 0; i < 5; i += 1) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.7 + i * 0.12, 6), standard({ color: i % 2 ? accent : accent2, roughness: 0.7 }));
+        const c = new THREE.Mesh(cachedGeometry('Cone|0.16, 0.7 + i * 0.12, 6', () => new THREE.ConeGeometry(0.16, 0.7 + i * 0.12, 6)), standard({ color: i % 2 ? accent : accent2, roughness: 0.7 }));
         c.position.set(Math.cos(i * 1.7) * 0.4, 0.35 + i * 0.05, Math.sin(i * 1.7) * 0.4);
         g.add(c);
       }
       break;
     }
     case 'fish': {
-      const fish = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.6, 6), new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.25 }));
+      const fish = new THREE.Mesh(cachedGeometry('Cone|0.5, 1.6, 6', () => new THREE.ConeGeometry(0.5, 1.6, 6)), new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.25 }));
       fish.rotation.z = Math.PI / 2;
       fish.position.y = 3.4;
       g.add(fish);
@@ -710,34 +754,34 @@ function prop(stage, p) {
     }
     case 'ferris': {
       const wheel = new THREE.Group();
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(3.0, 0.12, 8, 32), standard({ color: accent2 }));
+      const ring = new THREE.Mesh(cachedGeometry('Torus|3.0, 0.12, 8, 32', () => new THREE.TorusGeometry(3.0, 0.12, 8, 32)), standard({ color: accent2 }));
       wheel.add(ring);
       for (let i = 0; i < 12; i += 1) {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.08, 6, 0.08), standard({ color: '#e0e6f0' }));
+        const spoke = new THREE.Mesh(geoBox(0.08, 6, 0.08), standard({ color: '#e0e6f0' }));
         spoke.rotation.z = (i / 12) * Math.PI;
         wheel.add(spoke);
-        const pod = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.5), standard({ color: i % 2 ? accent : '#ffd166' }));
+        const pod = new THREE.Mesh(geoBox(0.6, 0.5, 0.5), standard({ color: i % 2 ? accent : '#ffd166' }));
         pod.position.set(Math.cos((i / 12) * Math.PI * 2) * 3, Math.sin((i / 12) * Math.PI * 2) * 3, 0);
         wheel.add(pod);
       }
       wheel.position.y = 5.0;
-      const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5, 8), standard({ color: '#8899aa' }));
+      const legs = new THREE.Mesh(cachedGeometry('Cylinder|0.14, 0.18, 5, 8', () => new THREE.CylinderGeometry(0.14, 0.18, 5, 8)), standard({ color: '#8899aa' }));
       legs.position.y = 2.5;
       g.add(wheel, legs);
       g.userData.spin = wheel;
       break;
     }
     case 'tent': {
-      const tent = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.2, 8), standard({ color: accent, roughness: 0.7 }));
+      const tent = new THREE.Mesh(cachedGeometry('Cone|1.6, 2.2, 8', () => new THREE.ConeGeometry(1.6, 2.2, 8)), standard({ color: accent, roughness: 0.7 }));
       tent.position.y = 1.1;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6), standard({ color: '#fff5cc' }));
+      const pole = new THREE.Mesh(cachedGeometry('Cylinder|0.05, 0.05, 2.6, 6', () => new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6)), standard({ color: '#fff5cc' }));
       pole.position.y = 2.2;
       g.add(tent, pole);
       break;
     }
     case 'balloon': {
       for (let i = 0; i < 5; i += 1) {
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), standard({ color: [accent, accent2, '#ffffff'][i % 3], roughness: 0.4 }));
+        const b = new THREE.Mesh(cachedGeometry('Sphere|0.34, 10, 8', () => new THREE.SphereGeometry(0.34, 10, 8)), standard({ color: [accent, accent2, '#ffffff'][i % 3], roughness: 0.4 }));
         b.position.set(Math.cos(i * 1.3) * 0.8, 3.4 + (i % 3) * 0.5, Math.sin(i * 1.3) * 0.8);
         g.add(b);
       }
@@ -745,7 +789,7 @@ function prop(stage, p) {
     }
     case 'lights': {
       for (let i = 0; i < 9; i += 1) {
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 5), glow(i % 2 ? accent : accent2, 0.95));
+        const b = new THREE.Mesh(cachedGeometry('Sphere|0.12, 6, 5', () => new THREE.SphereGeometry(0.12, 6, 5)), glow(i % 2 ? accent : accent2, 0.95));
         b.position.set(-2 + i * 0.5, 2.4 + Math.sin(i) * 0.15, 0);
         g.add(b);
       }
@@ -754,7 +798,7 @@ function prop(stage, p) {
     case 'hearth': {
       const stone = box(2.6, 1.2, 1.2, standard({ color: '#8d8d8d', roughness: 0.9 }));
       stone.position.y = 0.6;
-      const fire = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.0, 7), glow('#ff9f43', 0.95));
+      const fire = new THREE.Mesh(cachedGeometry('Cone|0.55, 1.0, 7', () => new THREE.ConeGeometry(0.55, 1.0, 7)), glow('#ff9f43', 0.95));
       fire.position.y = 1.1;
       const light = new THREE.PointLight('#ff9f43', 12, 9, 2);
       light.position.y = 1.5;
@@ -764,7 +808,7 @@ function prop(stage, p) {
     }
     case 'pine': {
       for (let i = 0; i < 3; i += 1) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(1.1 - i * 0.25, 1.2, 7), standard({ color: '#2f6b4f', roughness: 0.8 }));
+        const c = new THREE.Mesh(cachedGeometry('Cone|1.1 - i * 0.25, 1.2, 7', () => new THREE.ConeGeometry(1.1 - i * 0.25, 1.2, 7)), standard({ color: '#2f6b4f', roughness: 0.8 }));
         c.position.y = 0.8 + i * 0.7;
         g.add(c);
       }
@@ -793,7 +837,7 @@ function prop(stage, p) {
       break;
     }
     case 'clock': {
-      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.12, 20), standard({ color: '#f5f2e8', roughness: 0.6 }));
+      const face = new THREE.Mesh(cachedGeometry('Cylinder|0.7, 0.7, 0.12, 20', () => new THREE.CylinderGeometry(0.7, 0.7, 0.12, 20)), standard({ color: '#f5f2e8', roughness: 0.6 }));
       face.rotation.x = Math.PI / 2;
       face.position.y = 3.1;
       const hand = box(0.06, 0.5, 0.06, standard({ color: '#333333' }));
@@ -802,9 +846,9 @@ function prop(stage, p) {
       break;
     }
     case 'reactor': {
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 2.4, 12), standard({ color: '#44557a', metalness: 0.5, roughness: 0.35 }));
+      const core = new THREE.Mesh(cachedGeometry('Cylinder|0.7, 0.9, 2.4, 12', () => new THREE.CylinderGeometry(0.7, 0.9, 2.4, 12)), standard({ color: '#44557a', metalness: 0.5, roughness: 0.35 }));
       core.position.y = 1.2;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 8, 24), glow(accent, 0.85));
+      const ring = new THREE.Mesh(cachedGeometry('Torus|1.05, 0.08, 8, 24', () => new THREE.TorusGeometry(1.05, 0.08, 8, 24)), glow(accent, 0.85));
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 1.6;
       g.add(core, ring);
@@ -911,15 +955,15 @@ function makeSeaPod() {
   // A whale: an enormous body with a long fluke and two fins.
   const whale = new THREE.Group();
   {
-    const body = new THREE.Mesh(new THREE.SphereGeometry(2.6, 18, 12), dark());
+    const body = new THREE.Mesh(cachedGeometry('Sphere|2.6, 18, 12', () => new THREE.SphereGeometry(2.6, 18, 12)), dark());
     body.scale.set(2.1, 0.82, 1.0);
-    const fluke = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.6, 4), dark());
+    const fluke = new THREE.Mesh(cachedGeometry('Cone|1.6, 3.6, 4', () => new THREE.ConeGeometry(1.6, 3.6, 4)), dark());
     fluke.rotation.z = Math.PI / 2;
     fluke.position.set(-6.4, 0, 0);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(1.9, 14, 10), dark());
+    const head = new THREE.Mesh(cachedGeometry('Sphere|1.9, 14, 10', () => new THREE.SphereGeometry(1.9, 14, 10)), dark());
     head.position.set(3.9, -0.1, 0);
     for (const side of [-1, 1]) {
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.6, 3), dark());
+      const fin = new THREE.Mesh(cachedGeometry('Cone|0.9, 2.6, 3', () => new THREE.ConeGeometry(0.9, 2.6, 3)), dark());
       fin.rotation.z = side * 0.9;
       fin.position.set(-0.4, -0.6, side * 2.2);
       whale.add(fin);
@@ -933,12 +977,12 @@ function makeSeaPod() {
   const sharks = [];
   for (let i = 0; i < 9; i += 1) {
     const shark = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.8, 6), dark());
+    const body = new THREE.Mesh(cachedGeometry('Cone|0.62, 2.8, 6', () => new THREE.ConeGeometry(0.62, 2.8, 6)), dark());
     body.rotation.z = Math.PI / 2;
-    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.9, 3), dark());
+    const fin = new THREE.Mesh(cachedGeometry('Cone|0.36, 0.9, 3', () => new THREE.ConeGeometry(0.36, 0.9, 3)), dark());
     fin.position.set(0, 0.55, 0);
     fin.rotation.x = 0.4;
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.0, 4), dark());
+    const tail = new THREE.Mesh(cachedGeometry('Cone|0.5, 1.0, 4', () => new THREE.ConeGeometry(0.5, 1.0, 4)), dark());
     tail.position.set(-1.6, 0, 0);
     tail.rotation.z = -Math.PI / 2;
     shark.add(body, fin, tail);
@@ -987,18 +1031,18 @@ function makeShow(stage) {
       roughness: 0.55,
       side: THREE.DoubleSide,
     });
-    const body = new THREE.Mesh(new THREE.CircleGeometry(2.6, 4), skin);
+    const body = new THREE.Mesh(cachedGeometry('Circle|2.6, 4', () => new THREE.CircleGeometry(2.6, 4)), skin);
     body.rotation.x = -Math.PI / 2;
     body.scale.set(1, 1.5, 1);
     const finMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
     for (const side of [-1, 1]) {
-      const fin = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.0), finMat);
+      const fin = new THREE.Mesh(cachedGeometry('Plane|3.0, 1.0', () => new THREE.PlaneGeometry(3.0, 1.0)), finMat);
       fin.rotation.x = -Math.PI / 2;
       fin.position.set(side * 2.6, 0, 0.4);
       fin.rotation.z = side * 0.18;
       manta.add(fin);
     }
-    const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 3.2), finMat);
+    const tail = new THREE.Mesh(cachedGeometry('Plane|0.35, 3.2', () => new THREE.PlaneGeometry(0.35, 3.2)), finMat);
     tail.rotation.x = -Math.PI / 2;
     tail.position.set(0, 0, -3.0);
     manta.add(body, tail);
@@ -1019,7 +1063,7 @@ function makeShow(stage) {
       if (on) {
         if (Math.random() < dt * 12) {
           const b = new THREE.Mesh(
-            new THREE.SphereGeometry(0.09 + Math.random() * 0.06, 6, 5),
+            cachedGeometry('Sphere|0.09 + Math.random() * 0.06, 6, 5', () => new THREE.SphereGeometry(0.09 + Math.random() * 0.06, 6, 5)),
             new THREE.MeshBasicMaterial({ color: '#c8f6ff', transparent: true, opacity: 0.7 }),
           );
           b.position.set(manta.position.x + (Math.random() - 0.5) * 3, 2.6, manta.position.z + (Math.random() - 0.5) * 3);
@@ -1084,19 +1128,19 @@ function makeShow(stage) {
       const cart = new THREE.Group();
       const body = box(2.0, 1.1, 1.4, standard({ color: cartColours[i % cartColours.length], roughness: 0.6 }));
       body.position.y = 0.95;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.8, 4), standard({ color: '#fff2c8' }));
+      const roof = new THREE.Mesh(cachedGeometry('Cone|1.5, 0.8, 4', () => new THREE.ConeGeometry(1.5, 0.8, 4)), standard({ color: '#fff2c8' }));
       roof.position.y = 1.95;
       roof.rotation.y = Math.PI / 4;
       const pole = box(0.12, 1.0, 0.12, standard({ color: '#ffd166' }));
       pole.position.y = 1.6;
       cart.add(body, roof, pole);
       for (const side of [-1, 1]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.16, 12), standard({ color: '#2b1b45' }));
+        const wheel = new THREE.Mesh(cachedGeometry('Cylinder|0.34, 0.34, 0.16, 12', () => new THREE.CylinderGeometry(0.34, 0.34, 0.16, 12)), standard({ color: '#2b1b45' }));
         wheel.rotation.z = Math.PI / 2;
         wheel.position.set(side * 0.8, 0.34, 0.72);
         cart.add(wheel);
       }
-      const lights = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 6, 18), glow(accent2, 0.9));
+      const lights = new THREE.Mesh(cachedGeometry('Torus|1.05, 0.06, 6, 18', () => new THREE.TorusGeometry(1.05, 0.06, 6, 18)), glow(accent2, 0.9));
       lights.rotation.x = -Math.PI / 2;
       lights.position.y = 0.12;
       cart.add(lights);
@@ -1124,10 +1168,10 @@ function makeShow(stage) {
         }
         const wheel = new THREE.Group();
         for (const z of [-0.55, 0.55]) {
-          const rim = new THREE.Mesh(new THREE.TorusGeometry(5.0, 0.16, 8, 44), glow(accent2, 0.9));
+          const rim = new THREE.Mesh(cachedGeometry('Torus|5.0, 0.16, 8, 44', () => new THREE.TorusGeometry(5.0, 0.16, 8, 44)), glow(accent2, 0.9));
           rim.position.z = z;
           wheel.add(rim);
-          const rim2 = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.1, 8, 36), standard({ color: '#ffe9a8' }));
+          const rim2 = new THREE.Mesh(cachedGeometry('Torus|3.2, 0.1, 8, 36', () => new THREE.TorusGeometry(3.2, 0.1, 8, 36)), standard({ color: '#ffe9a8' }));
           rim2.position.z = z;
           wheel.add(rim2);
         }
@@ -1135,7 +1179,7 @@ function makeShow(stage) {
         for (let i = 0; i < 10; i += 1) {
           const angle = (i / 10) * Math.PI * 2;
           const cabin = new THREE.Mesh(
-            new THREE.BoxGeometry(1.1, 0.9, 1.2),
+            geoBox(1.1, 0.9, 1.2),
             standard({ color: i % 2 ? accent : accent2, roughness: 0.55 }),
           );
           cabin.position.set(Math.cos(angle) * 5.0, Math.sin(angle) * 5.0, 0);
@@ -1150,7 +1194,7 @@ function makeShow(stage) {
         }
         wheel.position.y = 6.6;
         rig.add(wheel);
-        const lamp = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 6, 26), glow(accent, 0.9));
+        const lamp = new THREE.Mesh(cachedGeometry('Torus|1.6, 0.08, 6, 26', () => new THREE.TorusGeometry(1.6, 0.08, 6, 26)), glow(accent, 0.9));
         lamp.rotation.x = -Math.PI / 2;
         lamp.position.y = 0.12;
         rig.add(lamp);
@@ -1162,16 +1206,16 @@ function makeShow(stage) {
         wheelRig.at = a;
       } else {
         const st = new THREE.Group();
-        const arch = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.18, 8, 30, Math.PI), glow(accent, 0.85));
+        const arch = new THREE.Mesh(cachedGeometry('Torus|2.0, 0.18, 8, 30, Math.PI', () => new THREE.TorusGeometry(2.0, 0.18, 8, 30, Math.PI)), glow(accent, 0.85));
         arch.position.y = 2.4;
         const rails = [];
         for (const sx of [-1, 1]) {
-          const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3.0, 8), standard({ color: '#e8eef8', metalness: 0.5, roughness: 0.35 }));
+          const rail = new THREE.Mesh(cachedGeometry('Cylinder|0.12, 0.12, 3.0, 8', () => new THREE.CylinderGeometry(0.12, 0.12, 3.0, 8)), standard({ color: '#e8eef8', metalness: 0.5, roughness: 0.35 }));
           rail.position.set(sx * 2.0, 1.5, 0);
           rails.push(rail);
           st.add(rail);
         }
-        const pad = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.7, 30), glow(accent2, 0.6));
+        const pad = new THREE.Mesh(cachedGeometry('Ring|1.1, 1.7, 30', () => new THREE.RingGeometry(1.1, 1.7, 30)), glow(accent2, 0.6));
         pad.rotation.x = -Math.PI / 2;
         pad.position.y = 0.03;
         st.add(arch, pad);
@@ -1246,10 +1290,10 @@ function makeShow(stage) {
   if (g.kind === 'school') {
     for (const door of g.doors) {
       const beacon = new THREE.Group();
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(Math.min(door.w, 3.4), 0.14, 0.18), new THREE.MeshBasicMaterial({ color: '#7f8b7a' }));
+      const bar = new THREE.Mesh(geoBox(Math.min(door.w, 3.4), 0.14, 0.18), new THREE.MeshBasicMaterial({ color: '#7f8b7a' }));
       bar.position.y = 2.9;
       const lampMat = new THREE.MeshBasicMaterial({ color: '#9ba894' });
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), lampMat);
+      const lamp = new THREE.Mesh(cachedGeometry('Sphere|0.22, 12, 10', () => new THREE.SphereGeometry(0.22, 12, 10)), lampMat);
       lamp.position.y = 2.9;
       beacon.add(bar, lamp);
       beacon.position.set(door.x, 0, door.z);
@@ -1277,7 +1321,7 @@ function makeShow(stage) {
         for (const r of show.rings) group.remove(r.mesh);
         show.rings = cells.map((c) => {
           const mesh = new THREE.Mesh(
-            new THREE.RingGeometry(c.r * 0.55, c.r, 28),
+            cachedGeometry('Ring|c.r * 0.55, c.r, 28', () => new THREE.RingGeometry(c.r * 0.55, c.r, 28)),
             new THREE.MeshBasicMaterial({ color: '#8f7bff', transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }),
           );
           mesh.rotation.x = -Math.PI / 2;
@@ -1348,7 +1392,7 @@ function makeAmbience(stage) {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const curtain = new THREE.Mesh(new THREE.PlaneGeometry(62, 16, 1, 1), mat);
+      const curtain = new THREE.Mesh(cachedGeometry('Plane|62, 16, 1, 1', () => new THREE.PlaneGeometry(62, 16, 1, 1)), mat);
       curtain.position.set(i % 2 ? centre2.x : centre1.x, 12.5 + i * 0.8, -10 + i * 9);
       curtain.rotation.x = -0.22;
       curtain.rotation.z = -0.12 + i * 0.1;
@@ -1367,14 +1411,14 @@ function makeAmbience(stage) {
     });
     const pillars = [];
     for (const [cx, u, z, hh] of [[centre1.x, -20, -16, 4.2], [centre1.x, 20, -16, 3.4], [centre1.x, -20, 16, 3.6], [centre1.x, 20, 16, 4.6], [centre2.x, -20, 16, 4.0], [centre2.x, 20, -16, 3.8]]) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, hh, 6), iceMat);
+      const p = new THREE.Mesh(cachedGeometry('Cylinder|0.45, 0.62, hh, 6', () => new THREE.CylinderGeometry(0.45, 0.62, hh, 6)), iceMat);
       p.position.set(cx + u, hh / 2 - 0.2, z);
       p.rotation.y = u * 0.1;
       group.add(p);
       pillars.push(p);
     }
     const mistMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.05, depthWrite: false });
-    const mist = new THREE.Mesh(new THREE.PlaneGeometry(90, 40), mistMat);
+    const mist = new THREE.Mesh(cachedGeometry('Plane|90, 40', () => new THREE.PlaneGeometry(90, 40)), mistMat);
     mist.rotation.x = -Math.PI / 2;
     mist.position.set(0, 0.4, 0);
     group.add(mist);
@@ -1403,7 +1447,7 @@ function makeAmbience(stage) {
       const fishMat = new THREE.MeshBasicMaterial({ color: '#c9f7ff' });
       const fishMat2 = new THREE.MeshBasicMaterial({ color: '#ffd166' });
       for (let i = 0; i < n; i += 1) {
-        const fish = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.4, 5), i % 4 === 0 ? fishMat2 : fishMat);
+        const fish = new THREE.Mesh(cachedGeometry('Cone|0.1, 0.4, 5', () => new THREE.ConeGeometry(0.1, 0.4, 5)), i % 4 === 0 ? fishMat2 : fishMat);
         fish.rotation.z = -Math.PI / 2;
         fish.userData.angle = (i / n) * Math.PI * 2;
         fish.userData.rad = 5 + (i % 4) * 1.6;
@@ -1425,7 +1469,7 @@ function makeAmbience(stage) {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const shaft = new THREE.Mesh(new THREE.ConeGeometry(3.4, 14, 12, 1, true), mat);
+      const shaft = new THREE.Mesh(cachedGeometry('Cone|3.4, 14, 12, 1, true', () => new THREE.ConeGeometry(3.4, 14, 12, 1, true)), mat);
       shaft.position.set(x, 7, z);
       group.add(shaft);
       shafts.push({ mesh: shaft, mat, phase: x * 0.1 });
@@ -1452,19 +1496,19 @@ function makeAmbience(stage) {
     const rides = [];
     for (const centre of [centre1, centre2]) {
       const ride = new THREE.Group();
-      const deck = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.8, 0.4, 24), standard({ color: '#ffe9a8', roughness: 0.6 }));
+      const deck = new THREE.Mesh(cachedGeometry('Cylinder|3.6, 3.8, 0.4, 24', () => new THREE.CylinderGeometry(3.6, 3.8, 0.4, 24)), standard({ color: '#ffe9a8', roughness: 0.6 }));
       deck.position.y = 0.2;
-      const canopy = new THREE.Mesh(new THREE.ConeGeometry(4.0, 1.8, 12), standard({ color: stage.palette.accent, roughness: 0.5 }));
+      const canopy = new THREE.Mesh(cachedGeometry('Cone|4.0, 1.8, 12', () => new THREE.ConeGeometry(4.0, 1.8, 12)), standard({ color: stage.palette.accent, roughness: 0.5 }));
       canopy.position.y = 3.6;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 3.0, 8), standard({ color: '#fff2c8' }));
+      const pole = new THREE.Mesh(cachedGeometry('Cylinder|0.16, 0.2, 3.0, 8', () => new THREE.CylinderGeometry(0.16, 0.2, 3.0, 8)), standard({ color: '#fff2c8' }));
       pole.position.y = 1.9;
       ride.add(deck, canopy, pole);
       for (let i = 0; i < 6; i += 1) {
         const a = (i / 6) * Math.PI * 2;
-        const horse = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9, 0.3), standard({ color: i % 2 ? stage.palette.accent2 : '#ffffff', roughness: 0.5 }));
+        const horse = new THREE.Mesh(geoBox(0.5, 0.9, 0.3), standard({ color: i % 2 ? stage.palette.accent2 : '#ffffff', roughness: 0.5 }));
         horse.position.set(Math.cos(a) * 2.6, 1.1, Math.sin(a) * 2.6);
         ride.add(horse);
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6), standard({ color: '#ffd166' }));
+        const rod = new THREE.Mesh(cachedGeometry('Cylinder|0.04, 0.04, 1.6, 6', () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6)), standard({ color: '#ffd166' }));
         rod.position.set(Math.cos(a) * 2.6, 2.1, Math.sin(a) * 2.6);
         ride.add(rod);
       }
@@ -1520,9 +1564,9 @@ function makeAmbience(stage) {
     const lanterns = [];
     const lampMat = new THREE.MeshBasicMaterial({ color: '#ffcf7a' });
     for (const [centre, u, z] of [[centre1, -20, -14], [centre1, 20, 14], [centre1, -20, 14], [centre1, 20, -14], [centre2, -20, -14], [centre2, 20, 14], [centre2, -20, 14], [centre2, 20, -14]]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.4, 6), standard({ color: '#5b3418' }));
+      const post = new THREE.Mesh(cachedGeometry('Cylinder|0.08, 0.1, 2.4, 6', () => new THREE.CylinderGeometry(0.08, 0.1, 2.4, 6)), standard({ color: '#5b3418' }));
       post.position.set(centre.x + u, 1.2, z);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8), lampMat);
+      const lamp = new THREE.Mesh(cachedGeometry('Sphere|0.26, 10, 8', () => new THREE.SphereGeometry(0.26, 10, 8)), lampMat);
       lamp.position.set(centre.x + u, 2.6, z);
       group.add(post, lamp);
       lanterns.push(lamp);
@@ -1551,16 +1595,16 @@ function makeAmbience(stage) {
     const lamps = [];
     for (const centre of [centre1, centre2]) {
       const tower = new THREE.Group();
-      const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 4.4, 8), standard({ color: '#6d7683' }));
+      const postL = new THREE.Mesh(cachedGeometry('Cylinder|0.12, 0.14, 4.4, 8', () => new THREE.CylinderGeometry(0.12, 0.14, 4.4, 8)), standard({ color: '#6d7683' }));
       postL.position.set(-0.6, 2.2, 0);
       const postR = postL.clone();
       postR.position.x = 0.6;
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.2), standard({ color: '#6d7683' }));
+      const beam = new THREE.Mesh(geoBox(1.8, 0.16, 0.2), standard({ color: '#6d7683' }));
       beam.position.y = 4.4;
-      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.9, 12), standard({ color: '#d8a83c', metalness: 0.6, roughness: 0.35 }));
+      const bell = new THREE.Mesh(cachedGeometry('Cone|0.5, 0.9, 12', () => new THREE.ConeGeometry(0.5, 0.9, 12)), standard({ color: '#d8a83c', metalness: 0.6, roughness: 0.35 }));
       bell.position.y = 3.9;
       bell.rotation.x = Math.PI;
-      const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), standard({ color: '#4a4f58' }));
+      const clapper = new THREE.Mesh(cachedGeometry('Sphere|0.1, 8, 6', () => new THREE.SphereGeometry(0.1, 8, 6)), standard({ color: '#4a4f58' }));
       clapper.position.y = 3.4;
       tower.add(postL, postR, beam, bell, clapper);
       tower.position.set(centre.x, 0, centre.z - 12);
@@ -1568,9 +1612,9 @@ function makeAmbience(stage) {
       bells.push(bell);
       for (let i = 0; i < 4; i += 1) {
         const lampMat = new THREE.MeshBasicMaterial({ color: '#fff1c2' });
-        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lampMat);
+        const lamp = new THREE.Mesh(cachedGeometry('Sphere|0.22, 10, 8', () => new THREE.SphereGeometry(0.22, 10, 8)), lampMat);
         lamp.position.set(centre.x - 12 + i * 8, 3.2, centre.z + (i % 2 ? 6 : -6));
-        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 4), standard({ color: '#4a4f58' }));
+        const cord = new THREE.Mesh(cachedGeometry('Cylinder|0.02, 0.02, 1.2, 4', () => new THREE.CylinderGeometry(0.02, 0.02, 1.2, 4)), standard({ color: '#4a4f58' }));
         cord.position.set(lamp.position.x, 4.4, lamp.position.z);
         group.add(lamp, cord);
         lamps.push(lampMat);
@@ -1595,17 +1639,17 @@ function makeAmbience(stage) {
     for (const centre of [centre1, centre2]) {
       const gate = new THREE.Group();
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(4.2, 0.22, 10, 40),
+        cachedGeometry('Torus|4.2, 0.22, 10, 40', () => new THREE.TorusGeometry(4.2, 0.22, 10, 40)),
         new THREE.MeshBasicMaterial({ color: stage.palette.accent, transparent: true, opacity: 0.7 }),
       );
       ring.position.y = 4.4;
       const inner = new THREE.Mesh(
-        new THREE.TorusGeometry(3.4, 0.1, 8, 36),
+        cachedGeometry('Torus|3.4, 0.1, 8, 36', () => new THREE.TorusGeometry(3.4, 0.1, 8, 36)),
         new THREE.MeshBasicMaterial({ color: '#b9c9f2', transparent: true, opacity: 0.45 }),
       );
       inner.position.y = 4.4;
       const glowDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(3.3, 36),
+        cachedGeometry('Circle|3.3, 36', () => new THREE.CircleGeometry(3.3, 36)),
         new THREE.MeshBasicMaterial({ color: stage.palette.accent, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }),
       );
       glowDisc.position.y = 4.4;
@@ -1627,7 +1671,7 @@ function makeAmbience(stage) {
     // while the ship is back at Earth, grey while it is out in space — and the
     // flight phase throws star streaks past the lens.
     const planet = new THREE.Mesh(
-      new THREE.SphereGeometry(16, 24, 18),
+      cachedGeometry('Sphere|16, 24, 18', () => new THREE.SphereGeometry(16, 24, 18)),
       new THREE.MeshBasicMaterial({ color: '#2f6fd0', transparent: true, opacity: 0.55, depthWrite: false }),
     );
     planet.position.set(centre2.x + 40, 26, -60);
@@ -1773,7 +1817,7 @@ export function buildStage(stage) {
       mesh.visible = false;
       frame.add(mesh);
       const stripe = new THREE.Mesh(
-        new THREE.PlaneGeometry(door.w, door.d + 0.6),
+        cachedGeometry('Plane|door.w, door.d + 0.6', () => new THREE.PlaneGeometry(door.w, door.d + 0.6)),
         new THREE.MeshBasicMaterial({ color: '#ff4030', transparent: true, opacity: 0, depthWrite: false }),
       );
       stripe.rotation.x = -Math.PI / 2;
@@ -1991,7 +2035,7 @@ export function decorateZones(view, stage) {
   const g = stage.gimmick;
   if (!g) return;
   const addRect = (zone, color, opacity) => {
-    const geo = new THREE.PlaneGeometry(zone.w, zone.d);
+    const geo = cachedGeometry('Plane|zone.w, zone.d', () => new THREE.PlaneGeometry(zone.w, zone.d));
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
@@ -2008,7 +2052,7 @@ export function decorateZones(view, stage) {
   if (g.kind === 'park') {
     for (const spot of g.spots) {
       const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.4, 2.6, 0.04, 24, 1, true),
+        cachedGeometry('Cylinder|2.4, 2.6, 0.04, 24, 1, true', () => new THREE.CylinderGeometry(2.4, 2.6, 0.04, 24, 1, true)),
         new THREE.MeshBasicMaterial({ color: '#ffe9a8', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }),
       );
       m.position.set(spot.x, 0.03, spot.z);

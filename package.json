@@ -9,7 +9,7 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
     "test": "node --test tests/unit/*.test.js",
-    "test:e2e": "node scripts/verify-browser.mjs",
+    "test:e2e": "node scripts/verify-browser.mjs && node scripts/verify-browser-2.mjs && node scripts/verify-browser-3.mjs",
     "verify": "npm test && npm run build && python3 scripts/ios/verify-ios-project.py",
     "ios:sync": "npm run build && cap sync ios",
     "ios:open": "cap open ios",

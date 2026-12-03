@@ -409,7 +409,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 export function disposeGroup(group) {
   group.traverse((obj) => {
-    if (obj.geometry) obj.geometry.dispose();
+    if (obj.geometry && !obj.geometry.userData?.shared) obj.geometry.dispose();
     if (obj.material) {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {

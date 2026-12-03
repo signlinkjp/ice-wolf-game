@@ -36,7 +36,7 @@ CAP_CONFIG = REPO_ROOT / "capacitor.config.ts"
 DEFAULT_BUNDLE_ID = "jp.signlink.IceWolf"
 DEFAULT_TEAM_ID = "TGBNH8WJV6"
 DEFAULT_MARKETING_VERSION = "1.2.0"
-DEFAULT_BUILD_NUMBER = "42"
+DEFAULT_BUILD_NUMBER = "43"
 PRODUCT_ID = "jp.signlink.IceWolf.pro"
 
 failures: list[str] = []
@@ -282,6 +282,28 @@ def check_assets() -> None:
     for image in splash_contents.get("images") or []:
         name = image.get("filename")
         check(bool(name) and (splash_dir / name).is_file(), f"launch image {name} exists")
+
+    # Build 43: the launch screen is the game's own light ice with the current
+    # logo. The old dark key art used to flash at launch and read as the
+    # previous opening; a dark splash coming back is a regression.
+    primary = splash_dir / "splash-2732x2732.jpg"
+    if primary.is_file():
+        try:
+            from PIL import Image  # noqa: PLC0415
+
+            with Image.open(primary) as im:
+                small = im.convert("L").resize((64, 64))
+                data = small.tobytes()
+                mean = sum(data) / max(1, len(data))
+            check(mean > 190, "launch screen is the light ice, not the old dark art", f"mean {mean:.0f}/255")
+        except ImportError:
+            notes.append("Pillow missing: splash brightness not measured")
+    # The storyboard's own background has to match, or the letterbox bands show.
+    story = IOS_APP / "Base.lproj" / "LaunchScreen.storyboard"
+    if story.is_file():
+        text = story.read_text(encoding="utf-8")
+        m = re.search(r'<color key="backgroundColor" red="([0-9.]+)" green="([0-9.]+)" blue="([0-9.]+)"', text)
+        check(bool(m) and float(m.group(1)) > 0.8 and float(m.group(3)) > 0.9, "launch storyboard background is the light ice", m.groups() if m else "no colour")
 
 
 def check_capacitor_config() -> None:

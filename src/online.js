@@ -225,6 +225,10 @@ export class RealtimeTransport {
 export function snapshotOf(match) {
   return {
     t: Number(match.elapsed.toFixed(3)),
+    // Build 43: the layout seed rides along, so a guest that built its world
+    // from a stale start payload can tell (and correct) that it is playing a
+    // different rink than the host.
+    seed: match.seed,
     timer: Number(match.timeLeft.toFixed(2)),
     phase: match.phase,
     players: match.actors.map((a) => ({
@@ -240,6 +244,9 @@ export function snapshotOf(match) {
       wolfCooldown: Number((a.wolfCooldown || 0).toFixed(2)),
       name: a.displayName || a.name,
       moving: Boolean(a.moving),
+      // Build 43: a body that left the ice (escaped, or was taken out) has to
+      // disappear on the guest too; without this it stood in the hall forever.
+      out: Boolean(a.out),
     })),
     switches: match.switches.map((s) => ({ on: s.active, tr: s.triggered, correct: s.correct, trap: s.trap })),
     gates: match.gates.map((g) => g.open),
@@ -248,6 +255,8 @@ export function snapshotOf(match) {
     win: match.win,
     winBy: match.winBy,
     stats: match.stats,
+    // The school's shutters are part of the rink, not of a body.
+    shut: Boolean(match.stage && match.stage.shutDoors && match.stage.shutDoors.length),
   };
 }
 
@@ -263,12 +272,18 @@ export function applySnapshot(match, snap, { localSeat = 0, correctLocal = true 
     match.win = snap.win;
     match.winBy = snap.winBy;
   }
+  if (snap.stats) match.stats = { ...match.stats, ...snap.stats };
   if (snap.switches) {
     snap.switches.forEach((s, i) => {
       const sw = match.switches[i];
       if (!sw) return;
       sw.active = s.on;
       sw.triggered = s.tr;
+      // Build 43: which switch is the right one is the host's truth. A guest
+      // that rebuilt a different layout from an old start payload used to keep
+      // counting its own set, so the HUD said 2/3 while the gate stayed shut.
+      if (typeof s.correct === 'boolean') sw.correct = s.correct;
+      if (typeof s.trap === 'boolean') sw.trap = s.trap;
     });
   }
   if (snap.gates) snap.gates.forEach((open, i) => { if (match.gates[i]) match.gates[i].open = open; });
@@ -278,6 +293,7 @@ export function applySnapshot(match, snap, { localSeat = 0, correctLocal = true 
     actor.state = p.state;
     actor.role = p.role;
     actor.form = p.form;
+    if (typeof p.out === 'boolean') actor.out = p.out;
     actor.wolfTimer = p.wolfTimer;
     actor.wolfCooldown = p.wolfCooldown;
     actor.moving = p.moving;
