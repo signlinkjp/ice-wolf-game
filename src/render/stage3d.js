@@ -949,20 +949,20 @@ function makeSeaPod() {
   }
 
   // A wall of sardines.
-  const COUNT = 220;
+  const COUNT = 280;
   const geo = new THREE.BufferGeometry();
   const pos = new Float32Array(COUNT * 3);
   const seed = new Float32Array(COUNT);
   for (let i = 0; i < COUNT; i += 1) {
-    pos[i * 3] = (Math.random() - 0.5) * 17;
-    pos[i * 3 + 1] = (Math.random() - 0.5) * 7;
-    pos[i * 3 + 2] = (Math.random() - 0.5) * 3;
+    pos[i * 3] = (Math.random() - 0.5) * 24;
+    pos[i * 3 + 1] = (Math.random() - 0.5) * 9;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 4;
     seed[i] = Math.random() * Math.PI * 2;
   }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const sardines = new THREE.Points(
     geo,
-    new THREE.PointsMaterial({ color: '#0b2b3a', size: 0.34, transparent: true, opacity: 0.9, depthWrite: false }),
+    new THREE.PointsMaterial({ color: '#0b2b3a', size: 0.42, transparent: true, opacity: 0.92, depthWrite: false }),
   );
   sardines.visible = false;
   group.add(sardines);
@@ -1070,7 +1070,7 @@ function makeShow(stage) {
           arr[k + 2] = Math.cos(time * 2 + pod.seeds[i]) * 0.7;
         }
         pod.sardines.geometry.attributes.position.needsUpdate = true;
-        pod.sardines.position.set(-9 + p * 18, -0.4, -5.8);
+        pod.sardines.position.set(-10 + p * 20, -0.4, -5.4);
         pod.sardines.rotation.y = Math.PI / 2;
         pod.sardines.rotation.z = Math.sin(p * 4) * 0.1;
       }
