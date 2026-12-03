@@ -16,11 +16,30 @@
  *     moved on, a werewolf waiting out its cooldown) and never asked again,
  *   * the unstick watcher only looked at bodies that were pushing into a wall,
  *     so a body that was simply not moving was invisible to it.
+ *
+ * Build 44 is the "look at the wolf" pass. The 12-04 park video showed all seven
+ * CPU humans frozen by 0:25. Two things caused it:
+ *   * the threat test read `wolfTimer`, which is only ever set on a werewolf, so
+ *     no CPU human ever saw the master wolf coming and every one of them kept
+ *     calmly pressing a switch while it walked up to them,
+ *   * therefore nobody ran, and three teammates stacked onto the same ice right
+ *     beside the wolf and were frozen in a row.
+ * A human now reads the rule (`isWolfForm`), runs for open ice when a wolf in
+ * its wolf body is near, and drops a rescue or a switch hold to do it. The
+ * reaction is not instant — a CPU notices a wolf after a short beat — so a wolf
+ * that closes in quietly still gets its catch.
  */
-import { ACTOR, WOLF } from '../config.js';
-import { buildNav, findPath, isWalkable, randomPointOn } from './geometry.js';
+import { ACTOR, PAD, RESCUE, SWITCH, WOLF } from '../config.js';
+import {
+  buildNav,
+  findPath,
+  isWalkable,
+  lineClear,
+  randomPointOn,
+} from './geometry.js';
 import {
   gimmickPhase,
+  isWolfForm,
   isWolfRole,
   livingHumans,
   targetableFrozen,
@@ -48,6 +67,11 @@ function aiOf(actor) {
       lastX: actor.x,
       lastZ: actor.z,
       stuckHits: 0,
+      fleeKey: '',
+      fleeUntil: 0,
+      seenWolfSeat: null,
+      wolfSeenAt: -99,
+      lastThreatAt: -99,
       avoidKey: '',
       avoidUntil: 0,
       chaseSeat: null,
@@ -68,6 +92,26 @@ function aiOf(actor) {
 function distance(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
+
+/** A wolf in its wolf body that can freeze on touch, this close, is a threat.
+ * Eight and a half metres is about a second and a half of running: enough to
+ * notice and break away, close enough that standing on a switch is a bad idea. */
+const FLEE_RANGE = 8.5;
+/** How long a CPU human takes to react to a wolf it has just noticed. */
+const FLEE_REACTION = 0.35;
+/** A frozen teammate is worth running to only while the wolf is this far off. */
+const FLEE_SAFE = 5.0;
+/**
+ * How close a body must be to press / rescue from the AI's side.
+ *
+ * These read the rules' own reach, not a smaller guess. Build 44: the brain
+ * waited for 1.4 m at a switch whose route ends 1.5 m out (a wall beside the
+ * switch keeps the nav cell back), so a werewolf stood at the edge of a switch
+ * for ten seconds at a time, creeping a centimetre a second. The rules would
+ * have let it press from 1.75 m all along.
+ */
+const SWITCH_REACH = SWITCH.range;
+const RESCUE_REACH = RESCUE.range - 0.1;
 
 /**
  * Set (or keep) a goal. A goal the body could not walk to lately is refused for
@@ -134,6 +178,86 @@ function go(match, actor, goal, key) {
   return takeDetour(match, actor);
 }
 
+/**
+ * Run from a wolf in its wolf body.
+ *
+ * The spot is chosen on an arc away from the wolf and scored by how far it is
+ * from the wolf and how much room it leaves to stand (a corner is where a
+ * runner is caught). One escape is committed to for most of a second, the way
+ * the other goals are: re-picking a direction every frame is what made Build 41
+ * CPUs shiver in place.
+ */
+function fleeFrom(match, actor, wolf) {
+  const ai = aiOf(actor);
+  if (ai.fleeKey && ai.goalKey === ai.fleeKey && ai.path && match.elapsed < ai.fleeUntil) {
+    const mv = steer(match, actor);
+    if (mv.mx || mv.mz) return mv;
+  }
+  const away = Math.atan2(actor.x - wolf.x, actor.z - wolf.z);
+  const radius = ACTOR.radius + 0.35;
+  let best = null;
+  let bestScore = -Infinity;
+  for (let i = 0; i < 15; i += 1) {
+    // Straight away first, then up to 145° to either side: a wall behind the
+    // body must not turn the escape into a walk into the wolf's arms.
+    const a = away + ((i - 7) / 7) * Math.PI * 0.8;
+    const len = 6 + (i % 3) * 2;
+    const x = actor.x + Math.sin(a) * len;
+    const z = actor.z + Math.cos(a) * len;
+    if (!isWalkable(match.stage, actor.floor, x, z, radius)) continue;
+    if (!lineClear(match.stage, actor.floor, actor.x, actor.z, x, z)) continue;
+    // A pocket that fits twice the body has somewhere to turn; a sliver of ice
+    // does not.
+    const open = isWalkable(match.stage, actor.floor, x, z, ACTOR.radius * 2.6) ? 0 : 1.4;
+    const score = Math.hypot(x - wolf.x, z - wolf.z) - open + (i === 7 ? 0.4 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, z, floor: actor.floor };
+    }
+  }
+  if (!best) return takeDetour(match, actor);
+  const key = `flee-${Math.round(best.x)}-${Math.round(best.z)}`;
+  // Forced: the escape is chosen fresh each time, even if the last one is still
+  // on the avoid list (a wolf that follows must not lock the runner out of the
+  // only direction that leads away).
+  const ok = setGoal(match, actor, best, key, true);
+  ai.fleeKey = ok ? key : '';
+  ai.fleeUntil = match.elapsed + 0.8;
+  if (!ok) return takeDetour(match, actor);
+  return steer(match, actor);
+}
+
+/**
+ * Walk off a zone mouth the rules are not taking.
+ *
+ * A body standing on a warp mouth plans a route that begins with the teleport;
+ * while the warp is cooling down the route can never start, and the route is
+ * re-planned to the same teleport every frame. Stepping a body-length off the
+ * mouth moves it to a nav cell that is not a mouth, so the next plan walks
+ * around instead of waiting on the link (Build 44).
+ */
+function stepOffMouth(match, actor, node, goal = null) {
+  const aim = goal || aiOf(actor).goal || node;
+  let best = null;
+  let bestD = Infinity;
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    const x = actor.x + Math.cos(a) * 1.7;
+    const z = actor.z + Math.sin(a) * 1.7;
+    if (!isWalkable(match.stage, actor.floor, x, z, ACTOR.radius + 0.2)) continue;
+    const d = Math.hypot(aim.x - x, aim.z - z);
+    if (d < bestD) {
+      bestD = d;
+      best = { x, z };
+    }
+  }
+  if (!best) return takeDetour(match, actor);
+  const dx = best.x - actor.x;
+  const dz = best.z - actor.z;
+  const len = Math.hypot(dx, dz) || 1;
+  return { mx: dx / len, mz: dz / len };
+}
+
 function steer(match, actor) {
   const ai = aiOf(actor);
   const path = ai.path;
@@ -165,18 +289,29 @@ function steer(match, actor) {
     // not within half a second (a warp still cooling down), give the route up
     // rather than wait on the spot forever.
     if (link) {
+      // A warp mouth underfoot that is still cooling down will not carry the
+      // body; step off at once instead of standing in the ring for the cooldown.
+      const coolingWarp = (match.stage.warps || []).some(
+        (w) => w.floor === actor.floor
+          && Math.hypot(actor.x - w.x, actor.z - w.z) <= PAD.radius * 0.7,
+      ) && actor.warpCooldown > 0;
       if (!ai.linkWait) ai.linkWait = match.elapsed;
-      if (match.elapsed - ai.linkWait > 0.5) {
+      if (coolingWarp || match.elapsed - ai.linkWait > 0.5) {
+        // The rules did not take the link — a warp is still cooling down. Step
+        // off the mouth instead of standing on it (Build 44): a body parked on
+        // the cell it cannot leave re-planned the same teleport every half
+        // second and stood there until the warp came back, which the 12-04
+        // recordings show as a CPU frozen in place beside a gate.
         ai.linkWait = 0;
         ai.path = null;
-        ai.arrivals += 1;
+        const aimGoal = ai.goal;
         if (ai.goalKey) {
           ai.avoidKey = ai.goalKey;
-          ai.avoidUntil = match.elapsed + 2;
+          ai.avoidUntil = match.elapsed + 2.5;
           ai.goalKey = '';
           ai.goal = null;
         }
-        ai.arrivals = 0;
+        return stepOffMouth(match, actor, node, aimGoal);
       }
       return { mx: 0, mz: 0 };
     }
@@ -261,7 +396,25 @@ function wanderPoint(match, actor, awayFrom = null) {
 }
 
 function rescueInput(match, actor, target) {
-  return { mx: 0, mz: 0, rescue: true };
+  return holdAt(actor, target, { rescue: true }, 1.0);
+}
+
+/**
+ * Stay on a spot while a hold runs.
+ *
+ * The aquarium's current and the classic stage's gusts move a body that is not
+ * steering, and a hold is dropped the moment the switch or the ice leaves the
+ * rules' reach. Build 44: a CPU at a switch in the current drifted out, lost
+ * the hold, stepped back in and started over — the switch did get turned, but
+ * the body looked stuck on it for seconds. Leaning back into the spot keeps the
+ * hold alive.
+ */
+function holdAt(actor, goal, input, maxHold) {
+  const dx = goal.x - actor.x;
+  const dz = goal.z - actor.z;
+  const d = Math.hypot(dx, dz);
+  if (d > maxHold) return { ...input, mx: (dx / d) * 0.6, mz: (dz / d) * 0.6 };
+  return { ...input, mx: 0, mz: 0 };
 }
 
 function nearestBy(actor, list, max = Infinity) {
@@ -329,10 +482,16 @@ function choosePrey(match, actor, humans) {
  */
 function committedThaw(match, actor, frozen) {
   const ai = aiOf(actor);
-  const nearest = nearestHere(actor, frozen, 16);
+  // One rescuer per ice. Until Build 44 every human near a frozen teammate ran
+  // to the same body and stacked onto it, which turned one lump of bait ice into
+  // two werewolves and froze the whole pile (12-04 park video). The claim of a
+  // living teammate is reason enough to pick another job.
+  const claimed = claimedIce(match, actor);
+  const free = frozen.filter((f) => f.seat !== ai.thawSeat && !claimed.has(f.seat));
+  const nearest = nearestHere(actor, free, 16);
   const current = ai.thawSeat === null || ai.thawSeat === undefined
     ? null
-    : frozen.find((f) => f.seat === ai.thawSeat) || null;
+    : frozen.find((f) => f.seat === ai.thawSeat && !claimed.has(f.seat)) || null;
   if (current && (match.elapsed < ai.thawUntil || !nearest)) return current;
   const pickTarget = nearest || current;
   if (pickTarget) {
@@ -340,6 +499,19 @@ function committedThaw(match, actor, frozen) {
     ai.thawUntil = match.elapsed + 4;
   }
   return pickTarget;
+}
+
+/** The ice other living humans have already taken on. */
+function claimedIce(match, actor) {
+  const claimed = new Set();
+  for (const other of match.actors) {
+    if (other === actor || other.role !== 'human' || other.state !== 'active') continue;
+    if (other.rescueHold) claimed.add(other.rescueHold.seat);
+    if (other.ai && other.ai.thawSeat !== null && other.ai.thawSeat !== undefined && match.elapsed < other.ai.thawUntil) {
+      claimed.add(other.ai.thawSeat);
+    }
+  }
+  return claimed;
 }
 
 export function brain(match, actor, dt, gim = null) {
@@ -373,8 +545,11 @@ function decide(match, actor, dt, gim = null) {
     const moved = Math.hypot(actor.x - ai.lastX, actor.z - ai.lastZ);
     const busy = Boolean(actor.switchHold || actor.rescueHold || actor.ride);
     const wantsJob = Boolean(ai.goalKey) && !busy;
-    const noRoute = !ai.path || ai.arrivals > 0;
-    if (wantsJob && moved < 0.3 && (ai.pushed || noRoute)) {
+    // Build 44: any body with a job that has not moved is stuck, whether it was
+    // pushing into a wall, standing on a route that goes nowhere, or waiting out
+    // a link the rules will not take. The old `pushed || noRoute` test missed
+    // the last two and left the body there for the rest of the match.
+    if (wantsJob && moved < 0.3) {
       ai.stuckHits += 1;
       ai.avoidKey = ai.goalKey;
       ai.avoidUntil = match.elapsed + 3 + ai.stuckHits * 1.5;
@@ -397,48 +572,71 @@ function decide(match, actor, dt, gim = null) {
   // A body that was wedged takes a fresh direction before it picks a job again.
   if (ai.tookDetour && match.elapsed - ai.tookDetour < 1.1) return takeDetour(match, actor);
 
-  const enemies = wolvesAlive(match);
-  const nearestWolf = nearestHere(actor, enemies);
+  // Only a wolf in its wolf body freezes on touch. The master wolf is in that
+  // body from kickoff to the whistle and never sets `wolfTimer`, so the threat
+  // has to be read from the rule itself (Build 44: the old `wolfTimer` test hid
+  // the master wolf from every CPU human).
+  const nearestWolf = nearestHere(actor, wolvesAlive(match).filter(isWolfForm));
   const wolfNear = nearestWolf ? distance(actor, nearestWolf) : Infinity;
-  const inWolfMode = nearestWolf ? nearestWolf.wolfTimer > 0 : false;
 
   if (actor.role === 'human') {
+    // 0. A wolf in its wolf body is close: notice it, then run. The beat before
+    // the run is the CPU's reaction — a wolf that walks up quietly (or a
+    // werewolf that transforms on top of its prey) still gets its catch.
+    if (nearestWolf && wolfNear <= FLEE_RANGE) {
+      if (ai.seenWolfSeat !== nearestWolf.seat || match.elapsed - ai.lastThreatAt > 1.5) {
+        ai.seenWolfSeat = nearestWolf.seat;
+        ai.wolfSeenAt = match.elapsed;
+      }
+      ai.lastThreatAt = match.elapsed;
+      if (match.elapsed - ai.wolfSeenAt >= FLEE_REACTION || wolfNear <= WOLF.freezeRange + 1.2) {
+        // A rescue or switch hold is dropped by steering away (the rules clear
+        // the hold the moment the input stops asking for it).
+        return fleeFrom(match, actor, nearestWolf);
+      }
+    } else if (nearestWolf) {
+      ai.lastThreatAt = -99;
+    }
     // 1. A frozen teammate right here: keep holding the rescue.
     if (actor.rescueHold) {
       const target = match.actors.find((a) => a.seat === actor.rescueHold.seat);
-      if (target && target.state === 'frozen') return rescueInput(match, actor, target);
-    }
-    const frozen = targetableFrozen(match);
-    const thaw = committedThaw(match, actor, frozen);
-    if (thaw) {
-      if (distance(actor, thaw) <= 1.9) return rescueInput(match, actor, thaw);
-      if (!inWolfMode || wolfNear > 4) return go(match, actor, thaw, `thaw-${thaw.seat}`);
-    }
-    // A teammate frozen in the other hall is still a reason to take the stairs.
-    const thawFar = thaw ? null : nearestBy(actor, frozen, 60);
-    if (thawFar && !inWolfMode) return go(match, actor, thawFar, `thaw-${thawFar.seat}`);
-    // 2. Run from a wolf that is hunting right now.
-    if (inWolfMode && wolfNear < 6.5) {
-      const dx = actor.x - nearestWolf.x;
-      const dz = actor.z - nearestWolf.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const fleeX = actor.x + (dx / len) * 6;
-      const fleeZ = actor.z + (dz / len) * 6;
-      if (isWalkable(match.stage, actor.floor, fleeX, fleeZ, ACTOR.radius)) {
-        return go(match, actor, { x: fleeX, z: fleeZ, floor: actor.floor }, `flee-${Math.round(fleeX)}-${Math.round(fleeZ)}`);
+      if (target && target.state === 'frozen' && wolfNear > FLEE_SAFE
+        && (!nearestWolf || distance(nearestWolf, target) > FLEE_SAFE)) {
+        return rescueInput(match, actor, target);
       }
     }
-    // 3. An opened gate is the win: run for it.
+    // Ice a wolf is standing over is not a rescue, it is bait. Build 44: two
+    // humans walked up to a teammate the wolf had just frozen and were taken in
+    // a second.
+    const frozen = targetableFrozen(match).filter((f) => !nearestWolf
+      || nearestWolf.floor !== f.floor
+      || distance(nearestWolf, f) > FLEE_SAFE);
+    const thaw = committedThaw(match, actor, frozen);
+    if (thaw && wolfNear > FLEE_SAFE) {
+      if (distance(actor, thaw) <= RESCUE_REACH) return rescueInput(match, actor, thaw);
+      return go(match, actor, thaw, `thaw-${thaw.seat}`);
+    }
+    // A teammate frozen in the other hall is still a reason to take the stairs
+    // — but not the moment the body has just come through them. Build 44: two
+    // humans took the stair up for ice, lost the claim to each other, took it
+    // back down for a switch and up again, six crossings in eight seconds.
+    const justCrossed = match.elapsed - (ai.travelAt || -99) < 2.5;
+    const thawFar = thaw || justCrossed ? null
+      : nearestBy(actor, frozen.filter((f) => f.floor !== actor.floor && !claimedIce(match, actor).has(f.seat)), 60);
+    if (thawFar && wolfNear > FLEE_SAFE) return go(match, actor, thawFar, `thaw-${thawFar.seat}`);
+    // 2. An opened gate is the win: run for it.
     if (match.gateOpened !== null) {
       const gate = match.gates.find((g) => g.open);
       if (gate) return go(match, actor, gate, `gate-${gate.id}`);
     }
-    // 4. Otherwise work the switches — including the ones on the other floor,
-    // because the stairwells are there to be used.
-    const open = match.switches.filter((s) => !s.active && !s.triggered);
+    // 3. Otherwise work the switches — including the ones on the other floor,
+    // because the stairwells are there to be used. Just after a crossing, the
+    // work that is here is the work to do (Build 44: no stair ping-pong).
+    const open = match.switches.filter((s) => !s.active && !s.triggered
+      && (!justCrossed || s.floor === actor.floor));
     const sw = nearestBy(actor, open);
     if (sw) {
-      if (distance(actor, sw) <= 1.4) return { mx: 0, mz: 0, useSwitch: true };
+      if (distance(actor, sw) <= SWITCH_REACH) return holdAt(actor, sw, { useSwitch: true }, 0.55);
       return go(match, actor, sw, `switch-${sw.id}`);
     }
     return wanderPoint(match, actor);
@@ -474,9 +672,9 @@ function decide(match, actor, dt, gim = null) {
       ? null
       : openSwitches.find((s) => s.id === ai.switchJob) || null;
     if (job && match.elapsed < ai.switchJobUntil) {
-      if (distance(actor, job) <= 1.4) {
+      if (distance(actor, job) <= SWITCH_REACH) {
         ai.switchJob = null;
-        return { mx: 0, mz: 0, useSwitch: true };
+        return holdAt(actor, job, { useSwitch: true }, 0.55);
       }
       return go(match, actor, job, `switch-${job.id}`);
     }
@@ -488,9 +686,9 @@ function decide(match, actor, dt, gim = null) {
     if (sw) {
       ai.switchJob = sw.id;
       ai.switchJobUntil = match.elapsed + 8;
-      if (distance(actor, sw) <= 1.4) {
+      if (distance(actor, sw) <= SWITCH_REACH) {
         ai.switchJob = null;
-        return { mx: 0, mz: 0, useSwitch: true };
+        return holdAt(actor, sw, { useSwitch: true }, 0.55);
       }
       return go(match, actor, sw, `switch-${sw.id}`);
     }

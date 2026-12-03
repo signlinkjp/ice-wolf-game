@@ -49,7 +49,7 @@
           </div>
         </div>
 
-        <canvas id="radar" class="radar" width="240" height="264" aria-hidden="true"></canvas>
+        <canvas id="radar" class="radar" width="186" height="205" aria-hidden="true"></canvas>
         <div id="wolfWarnings" class="wolf-warnings" aria-hidden="true"></div>
 
         <div id="toast" class="toast hidden"></div>
@@ -98,10 +98,10 @@
         </div>
 
         <!-- Build 43: the hold gauge, where a thumb can never hide it.
-             The ring on the button itself is under the finger while the button
-             is held, so the thing that actually shows the progress lives in
-             the open middle of the bottom edge: a big ring, the label, the
-             percentage and a wide bar. -->
+             Build 44: a compact pill in the open middle of the bottom edge —
+             the label names what is happening (救助中 / スイッチ起動中 /
+             救助されています), the percentage and the bar carry the progress, and
+             it no longer covers a fifth of the picture. -->
         <div id="holdGauge" class="hold-gauge hidden" aria-live="polite">
           <div class="hg-ring-wrap">
             <svg class="hg-ring" viewBox="0 0 60 60" aria-hidden="true">

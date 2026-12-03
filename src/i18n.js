@@ -210,6 +210,12 @@ const T = {
   'sign.warp': ['ワープ', 'WARP', '传送', '傳送', '워프', 'TELEPORTE', 'TÉLÉPORT', 'WARP', 'TELEPORTE', 'TELEPORT', 'वार्प', 'WARP'],
   'sign.hall': ['{f}Fフロア', '{f}F FLOOR', '{f}F 楼层', '{f}F 樓層', '{f}F 층', 'PLANTA {f}F', 'ÉTAGE {f}F', '{f}F EBENE', 'PISO {f}F', 'PIANO {f}F', '{f}F मंज़िल', 'LANTAI {f}F'],
   'action.rescue': ['救助', 'RESCUE', '救助', '救助', '구출', 'RESCATE', 'SECOURS', 'RETTEN', 'RESGATE', 'SALVA', 'बचाओ', 'SELAMATKAN'],
+  /* Build 44: the hold gauge names the state, not just the button. "救助" on a
+     bar that is filling read as a button label; "救助中" says what is happening,
+     and the frozen player is told they are being rescued. */
+  'hg.rescue': ['救助中', 'RESCUING', '救助中', '救助中', '구조 중', 'RESCATANDO', 'SAUVETAGE', 'RETTUNG', 'RESGATANDO', 'SALVATAGGIO', 'बचा रहे', 'MENYELAMATKAN'],
+  'hg.switch': ['スイッチ起動中', 'SWITCH ON', '开关启动中', '開關啟動中', '스위치 작동 중', 'ACTIVANDO', 'ACTIVATION', 'SCHALTER AN', 'ATIVANDO', 'ATTIVAZIONE', 'स्विच चालू', 'MENGAKTIFKAN'],
+  'hg.rescued': ['救助されています', 'BEING RESCUED', '正在被救助', '正在被救助', '구조되고 있음', 'RESCATÁNDOTE', 'ON VOUS SECOURT', 'WIRD GERETTET', 'SENDO RESGATADO', 'TI SALVANO', 'बचाया जा रहा है', 'SEDANG DISELAMATKAN'],
   'action.wolf': ['人狼', 'WOLF', '人狼', '人狼', '늑대', 'LOBO', 'LOUP', 'WOLF', 'LOBO', 'LUPO', 'भेड़िया', 'SERIGALA'],
   'action.transform': ['変身', 'SHIFT', '变身', '變身', '변신', 'CAMBIAR', 'CHANGER', 'WANDELN', 'MUDAR', 'CAMBIA', 'बदलो', 'UBAH'],
   'action.infect': ['指名', 'MARK', '指定', '指定', '지목', 'MARCAR', 'MARQUER', 'MARKIEREN', 'MARCAR', 'SEGNA', 'चुनो', 'TANDAI'],

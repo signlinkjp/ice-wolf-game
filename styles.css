@@ -378,12 +378,15 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .hud-btn.exit { color: #b3213c; border-color: #ffd3da; background: rgba(255, 242, 244, 0.9); }
 .hud-btn:active { transform: scale(0.96); }
 
-/* Fixed floor plan, without enemy tracking. */
+/* Fixed floor plan, without enemy tracking. Build 44: a step down in size
+   (116 -> 90 px, about -22%) so the park and the maze keep more of the view;
+   the drawing inside is scaled with it, so the 1F / N↑ labels stay the size
+   they read at today. */
 .radar {
   position: absolute;
   top: calc(54px + var(--safe-t));
   right: calc(9px + var(--safe-r));
-  width: min(calc(116px * var(--s)), 29vw);
+  width: min(calc(90px * var(--s)), 23vw);
   height: auto;
   aspect-ratio: 10 / 11;
   border-radius: 8px;
@@ -648,20 +651,21 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 }
 @keyframes promptIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 /* Build 43: the hold gauge. The button's own ring is under the thumb, so the
-   progress is repeated in the open middle of the bottom edge — big ring, big
-   percentage, wide bar — at the height the eyes already are while the thumb
-   holds the corner button. */
+   progress is repeated in the open middle of the bottom edge. Build 44 trims
+   it to a compact pill (a little over half the old width and a fifth shorter):
+   the action's name says what is happening, and the bar does the rest without
+   covering the ice. */
 .hold-gauge {
   position: absolute;
   left: 50%;
-  bottom: calc(40px + var(--safe-b));
+  bottom: calc(34px + var(--safe-b));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: calc(12px * var(--s));
-  width: min(56vw, calc(430px * var(--s)));
-  padding: calc(8px * var(--s)) calc(14px * var(--s)) calc(8px * var(--s)) calc(8px * var(--s));
-  border-radius: calc(22px * var(--s));
+  gap: calc(8px * var(--s));
+  width: min(42vw, calc(300px * var(--s)));
+  padding: calc(5px * var(--s)) calc(11px * var(--s)) calc(5px * var(--s)) calc(5px * var(--s));
+  border-radius: calc(18px * var(--s));
   background: linear-gradient(180deg, rgba(8, 32, 54, 0.82), rgba(6, 22, 40, 0.9));
   border: 2px solid rgba(255, 255, 255, 0.55);
   /* No backdrop-filter here on purpose: a live blur over the WebGL canvas is
@@ -673,7 +677,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   animation: hgIn 0.14s ease-out both;
 }
 @keyframes hgIn { from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.96); } to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
-.hg-ring-wrap { position: relative; width: calc(58px * var(--s)); height: calc(58px * var(--s)); flex: none; }
+.hg-ring-wrap { position: relative; width: calc(38px * var(--s)); height: calc(38px * var(--s)); flex: none; }
 .hg-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .hg-ring-bg { fill: rgba(255, 255, 255, 0.16); stroke: rgba(255, 255, 255, 0.3); stroke-width: 5; }
 .hg-ring-fg {
@@ -691,14 +695,14 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: calc(22px * var(--s));
+  font-size: calc(16px * var(--s));
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
-.hg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(5px * var(--s)); }
+.hg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(3px * var(--s)); }
 .hg-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5em; }
 .hg-label {
-  font-size: calc(17px * var(--s));
+  font-size: calc(13px * var(--s));
   font-weight: 900;
   color: #ffffff;
   letter-spacing: 0.04em;
@@ -708,7 +712,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   text-overflow: ellipsis;
 }
 .hg-pct {
-  font-size: calc(26px * var(--s));
+  font-size: calc(19px * var(--s));
   font-weight: 900;
   font-style: italic;
   line-height: 1;
@@ -718,7 +722,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 }
 .hg-track {
   position: relative;
-  height: calc(16px * var(--s));
+  height: calc(10px * var(--s));
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
@@ -734,6 +738,10 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
   box-shadow: 0 0 12px rgba(255, 224, 102, 0.55);
 }
 .hold-gauge.ready { animation: hgReady 0.5s ease-in-out infinite; }
+/* Build 44: while a teammate is waking the player, the same bar reads in ice
+   blue instead of the hold yellow, so "someone is rescuing me" is obvious. */
+.hold-gauge.incoming .hg-ring-fg { stroke: #6ff0ff; }
+.hold-gauge.incoming .hg-pct { color: #9ff3ff; }
 @keyframes hgReady {
   0%, 100% { box-shadow: 0 10px 26px rgba(4, 22, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 0 rgba(111, 240, 255, 0.5); }
   50% { box-shadow: 0 10px 26px rgba(4, 22, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 6px rgba(111, 240, 255, 0.28); }
@@ -1337,7 +1345,7 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
     padding: calc(0px * var(--s)) calc(12px * var(--s)) calc(2px * var(--s));
   }
   .hud-card.timer b { font-size: calc(24px * var(--s)); }
-  .radar { top: calc(60px + var(--safe-t) + calc(44px * var(--s))); width: min(calc(100px * var(--s)), 28vw); height: auto; }
+  .radar { top: calc(60px + var(--safe-t) + calc(44px * var(--s))); width: min(calc(78px * var(--s)), 22vw); height: auto; }
   .hud-top-actions { gap: calc(3px * var(--s)); }
   .hud-btn { min-width: calc(36px * var(--s)); padding: 0 calc(6px * var(--s)); }
   .action-cluster { transform: scale(0.92); transform-origin: bottom right; }

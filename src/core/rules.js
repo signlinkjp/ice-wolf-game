@@ -536,6 +536,12 @@ function makeWerewolf(actor) {
 export function freezeHuman(match, wolf, victim) {
   if (!victim || victim.state !== 'active' || victim.role !== 'human') return false;
   victim.state = 'frozen';
+  // Build 44: a frozen body holds nothing. Until now the switch or rescue hold
+  // it had at the moment the ice took it survived on the actor, so the HUD kept
+  // drawing "スイッチ 70%" over the ice for the rest of the match (12-04 video).
+  victim.switchHold = null;
+  victim.rescueHold = null;
+  victim.moving = false;
   victim.frozenType = 'human';
   victim.frozenAt = match.elapsed;
   victim.frozenX = victim.x;
@@ -715,6 +721,9 @@ export function stepMatch(match, dt, inputs = {}, brain = null) {
     if (actor.out || actor.state === 'escaped') continue;
     if (actor.state === 'frozen') {
       actor.moving = false;
+      // Nothing is being held by a body in the ice (Build 44).
+      actor.switchHold = null;
+      actor.rescueHold = null;
       continue;
     }
     actor.wolfCooldown = Math.max(0, actor.wolfCooldown - dt);
@@ -914,6 +923,10 @@ export function resetAiPath(actor) {
     actor.ai.wander = null;
     actor.ai.wanderKey = '';
     actor.ai.pathAt = 0;
+    // An escape drawn for the floor the body just left is not an escape any
+    // more (Build 44).
+    actor.ai.fleeKey = '';
+    actor.ai.fleeUntil = 0;
   }
 }
 

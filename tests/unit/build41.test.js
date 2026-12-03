@@ -112,6 +112,15 @@ for (const id of ['classic', 'school', 'space']) {
     let reached = false;
     for (let t = 0; t < 45 && !reached; t += 1 / 30) {
       stepMatch(match, 1 / 30, {}, brain);
+      // This test is about the route between the halls, not the match clock. A
+      // CPU team can open the gate and finish the match inside the first ten
+      // seconds (Build 44 made the humans survive long enough to do it), which
+      // would leave the wolf standing still at the door of the measurement.
+      if (match.phase !== 'play') {
+        match.phase = 'play';
+        match.win = null;
+        match.timeLeft = match.duration;
+      }
       if (wolf.floor === human.floor) reached = true;
     }
     assert.equal(reached, true, `the wolf stayed on ${startFloor}F`);

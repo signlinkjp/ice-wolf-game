@@ -840,9 +840,10 @@ export class UI {
   }
 
   /**
-   * Build 43: the big hold gauge above the thumb. `null` hides it; otherwise
-   * { ratio, kind: 'rescue' | 'switch' } draws the ring, the percentage and the
-   * bar together. Cheap enough for every frame (no layout reads).
+   * Build 43: the hold gauge above the thumb. `null` hides it; otherwise
+   * { ratio, kind: 'rescue' | 'switch' | 'rescued' } draws the ring, the label,
+   * the percentage and the bar together. Cheap enough for every frame (no
+   * layout reads).
    */
   setHoldGauge(state) {
     const el = this.el.holdGauge;
@@ -855,11 +856,16 @@ export class UI {
       return;
     }
     const ratio = Math.min(1, Math.max(0, state.ratio || 0));
-    const key = state.kind === 'switch' ? 'sign.switch' : 'action.rescue';
+    // Build 44: the bar says what is happening — rescuing, waking a switch, or
+    // being rescued from the ice — instead of just naming the button.
+    const key = state.kind === 'switch'
+      ? 'hg.switch'
+      : state.kind === 'rescued' ? 'hg.rescued' : 'hg.rescue';
     if (this.holdGaugeKey !== key) {
       this.holdGaugeKey = key;
       this.el.hgLabel.textContent = t(key);
       this.el.hgIcon.textContent = state.kind === 'switch' ? '⚡' : '✚';
+      el.classList.toggle('incoming', state.kind === 'rescued');
       el.classList.remove('hidden');
       // Restart the pop-in so the gauge announces itself each time.
       el.style.animation = 'none';

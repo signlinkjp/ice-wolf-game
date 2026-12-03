@@ -105,7 +105,7 @@ page.on('pageerror', (e) => {
 
 await mkdir(OUT, { recursive: true });
 const shot = async (name) => {
-  const file = path.join(OUT, `icewolf-b43-${name}.png`);
+  const file = path.join(OUT, `icewolf-b44-${name}.png`);
   try {
     await page.screenshot({ path: file, timeout: 25000 });
   } catch {
@@ -324,6 +324,9 @@ const werewolf = await page.evaluate(async () => {
   p.form = 'human';
   p.wolfTimer = 0;
   p.wolfCooldown = 0;
+  // A transform buffered by an earlier check would fire inside this window and
+  // put the wolf body back on, which is not what this check is about.
+  app.pending.wolf = false;
   app.updateHud();
   const btn = document.getElementById('wolfBtn');
   const visible = !btn.classList.contains('hidden');
@@ -432,7 +435,9 @@ const gauge = await page.evaluate(() => {
 check('the hold gauge is on screen while holding', gauge.visible, JSON.stringify(gauge));
 check('the gauge never sits under the thumb or the button', gauge.visible && !gauge.overlap && gauge.right < gauge.buttonLeft, JSON.stringify(gauge));
 check('the gauge is centred on the bottom edge', Math.abs(gauge.centerX - gauge.width / 2) < 8, JSON.stringify(gauge));
-check('the gauge is big enough to read at a glance', gauge.visible && gauge.height >= 60, JSON.stringify(gauge));
+// Build 44: the gauge is a compact pill now — still readable, but it no longer
+// covers a fifth of the picture (12-04 video).
+check('the gauge is compact but readable', gauge.visible && gauge.height >= 44 && gauge.height <= 62, JSON.stringify(gauge));
 check('the gauge names the action and shows a percentage', /救助|Rescue|RESCUE/.test(gauge.label) && /%/.test(gauge.pct), JSON.stringify(gauge));
 // The software renderer here runs a frame every few hundred ms, so the fills
 // are slow; wait for the number to move instead of assuming a wall-clock rate.
@@ -471,6 +476,71 @@ const switchOn = await page.evaluate((id) => window.iceWolf.match.switches[id].a
 await page.mouse.up();
 check('holding the action button 1.9 s turns a switch on', switchOn);
 await shot('switch-held');
+
+// Build 44: the gauge belongs to a body that can hold something. A frozen
+// player keeps no hold, and the bar must be gone on the same frame — the 12-04
+// video shows "スイッチ 70%" sitting over the ice for the rest of the match.
+const gaugeAfterFreeze = await page.evaluate(async () => {
+  const app = window.iceWolf;
+  const m = app.match;
+  const p = m.actors[0];
+  const rules = await import('/src/core/rules.js');
+  const sw = m.switches.find((s) => !s.active && !s.triggered) || m.switches[0];
+  p.state = 'active';
+  p.out = false;
+  p.x = sw.x;
+  p.z = sw.z;
+  p.floor = sw.floor;
+  p.switchHold = { id: sw.id, t: 1.1 };
+  app.updateHud();
+  const before = !document.getElementById('holdGauge').classList.contains('hidden');
+  const wolf = m.actors.find((a) => a.role !== 'human') || m.actors[1];
+  rules.freezeHuman(m, wolf, p);
+  app.updateHud();
+  return {
+    before,
+    after: document.getElementById('holdGauge').classList.contains('hidden'),
+    switchHold: p.switchHold,
+    label: document.getElementById('hgLabel').textContent,
+  };
+});
+check('the hold gauge shows while a switch hold runs', gaugeAfterFreeze.before, JSON.stringify(gaugeAfterFreeze));
+check('freezing the player clears the hold and hides the gauge at once', gaugeAfterFreeze.after && gaugeAfterFreeze.switchHold === null, JSON.stringify(gaugeAfterFreeze));
+
+// And while a teammate is waking the frozen player, the same bar says so.
+const incoming = await page.evaluate(async () => {
+  const app = window.iceWolf;
+  const m = app.match;
+  app.changeLanguage('ja');
+  const p = m.actors[0];
+  const helper = m.actors.find((a) => a.seat !== 0);
+  helper.state = 'active';
+  helper.role = 'human';
+  helper.out = false;
+  helper.floor = p.floor;
+  helper.rescueHold = { seat: 0, t: 0.6 };
+  app.updateHud();
+  const el = document.getElementById('holdGauge');
+  return {
+    visible: !el.classList.contains('hidden'),
+    label: document.getElementById('hgLabel').textContent,
+    pct: document.getElementById('hgPct').textContent,
+    incoming: el.classList.contains('incoming'),
+  };
+});
+check('a frozen player sees the rescue coming with its own label', incoming.visible && incoming.label === '救助されています' && incoming.incoming, JSON.stringify(incoming));
+await shot('gauge-incoming-rescue');
+// Back on the ice: the rest of the run is about a living player.
+await page.evaluate(() => {
+  const app = window.iceWolf;
+  const m = app.match;
+  const p = m.actors[0];
+  p.state = 'active';
+  p.frozenType = null;
+  for (const a of m.actors) a.rescueHold = null;
+  app.hideHoldGauge();
+});
+await wait(150);
 
 // Camera toggle.
 await page.click('#camBtn');

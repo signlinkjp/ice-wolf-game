@@ -98,7 +98,7 @@ page.on('pageerror', (e) => {
 
 await mkdir(OUT, { recursive: true });
 const shot = async (name) => {
-  const file = path.join(OUT, `icewolf-b43-${name}.png`);
+  const file = path.join(OUT, `icewolf-b44-${name}.png`);
   try {
     await page.screenshot({ path: file, timeout: 25000 });
   } catch {

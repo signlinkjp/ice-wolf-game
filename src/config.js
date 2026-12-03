@@ -13,7 +13,7 @@
 export const APP = {
   name: 'ICE WOLF',
   version: '1.2.0',
-  build: 43,
+  build: 44,
   productId: 'jp.signlink.IceWolf.pro',
   bundleId: 'jp.signlink.IceWolf',
 };

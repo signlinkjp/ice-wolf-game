@@ -914,15 +914,20 @@ class App {
     if (!m) return;
     const p = m.actors[0];
     // Action ring: rescue or switch progress, whichever is running. The same
-    // ratio feeds the big gauge above the thumb, so both can never disagree.
+    // ratio feeds the hold gauge above the thumb, so both can never disagree.
     let ratio = 0;
     let kind = null;
-    if (p.rescueHold) {
-      ratio = p.rescueHold.t / RESCUE.seconds;
-      kind = 'rescue';
-    } else if (p.switchHold) {
-      ratio = p.switchHold.t / SWITCH.holdSeconds;
-      kind = 'switch';
+    // Build 44: a body in the ice holds nothing. Reading a hold left over from
+    // the frame before the freeze is what kept "スイッチ 70%" on screen for the
+    // rest of the match (12-04 video).
+    if (p.state === 'active' && !p.out) {
+      if (p.rescueHold) {
+        ratio = p.rescueHold.t / RESCUE.seconds;
+        kind = 'rescue';
+      } else if (p.switchHold) {
+        ratio = p.switchHold.t / SWITCH.holdSeconds;
+        kind = 'switch';
+      }
     }
     this.ui.setActionProgress(kind ? ratio : 0);
     const now = performance.now();
@@ -930,17 +935,27 @@ class App {
       this.gaugeKind = kind;
       this.gaugeRatio = ratio;
       // A finished hold keeps the gauge on screen for a moment at 100%, which
-      // is the "it worked" the thumb feels.
-      this.gaugeUntil = now + (ratio >= 1 ? 320 : 180);
+      // is the "it worked" the thumb feels. Anything less is live only while
+      // the hold exists: letting go, stepping away or being frozen hides it
+      // on this frame.
+      this.gaugeUntil = ratio >= 0.999 ? now + 320 : 0;
       this.ui.setHoldGauge({ ratio, kind });
-    } else if (this.gaugeKind && this.hold.action && now < this.gaugeUntil + 600) {
-      // Still under the thumb, but the rules have not picked it up (a step off
-      // the switch, say): show what is left of the last frame.
+    } else if (p.state === 'frozen') {
+      // Somebody is waking the player: say so, with their progress.
+      const helper = m.actors.find((a) => a.rescueHold
+        && a.rescueHold.seat === p.seat
+        && a.floor === p.floor);
+      if (helper) {
+        this.gaugeKind = 'rescued';
+        this.gaugeRatio = Math.min(1, helper.rescueHold.t / RESCUE.seconds);
+        this.ui.setHoldGauge({ ratio: this.gaugeRatio, kind: 'rescued' });
+      } else {
+        this.hideHoldGauge();
+      }
+    } else if (this.gaugeKind && this.gaugeUntil && now < this.gaugeUntil) {
       this.ui.setHoldGauge({ ratio: this.gaugeRatio || 0, kind: this.gaugeKind });
-    } else if (now > this.gaugeUntil) {
-      this.gaugeKind = null;
-      this.gaugeRatio = 0;
-      this.ui.setHoldGauge(null);
+    } else {
+      this.hideHoldGauge();
     }
     // Build 37: no automatic switch to another character. The camera stays on
     // the frozen player and pans with the stick, so only a manual ‹ › target
@@ -1063,6 +1078,8 @@ class App {
           if (ev.seat === 0) {
             this.ui.toast(t('hud.freezeBy', { name: nameOf(ev.by) }), 'bad');
             this.vibrate(120);
+            // The gauge belongs to a body that could hold something.
+            this.hideHoldGauge();
           } else if (ev.by === 0) {
             this.ui.toast(t('hud.frozeOther'), 'good');
           } else {
