@@ -70,7 +70,10 @@ def wordmark(img):
         wolf = draw.textbbox((0, 0), "WOLF", font=font)
         gap = int(size * 0.10)
         total = (ice[2] - ice[0]) + gap + (wolf[2] - wolf[0])
-        if total <= SIZE * 0.90:
+        # The storyboard fills the screen (scaleAspectFill). A phone held in
+        # portrait at launch sees only the middle ~46% of this square, so the
+        # wordmark has to live inside that strip — landscape sees all of it.
+        if total <= SIZE * 0.44:
             break
         size -= 6
         font = ImageFont.truetype(FONT, size)
