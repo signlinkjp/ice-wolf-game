@@ -207,9 +207,9 @@ test('the branch only touches the files the v1.1.0 work owns', { skip }, () => {
   for (const file of frozen) assert.equal(diff.includes(file), false, `${file} is a 1.0.0 asset and is untouched`);
 });
 
-test('the version is 1.1.0 in one place on every side, on a build after 1.0.0', () => {
+test('the version is 1.1.1 in one place on every side, on a build after 1.0.0', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.1.0', 'package.json');
+  assert.equal(pkg.version, '1.1.1', 'package.json');
   assert.ok(pkg.scripts?.test?.includes('node --test'), 'npm test runs the test suite');
   for (const file of ['v110-stage.test.mjs', 'v110-match.test.mjs', 'v110-online.test.mjs', 'v110-sync.test.mjs']) {
     assert.ok(pkg.scripts.test.includes(file), `npm test runs ${file}`);
@@ -217,18 +217,18 @@ test('the version is 1.1.0 in one place on every side, on a build after 1.0.0', 
 
   const pbx = fs.readFileSync(path.join(repoRoot, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
   const marketing = [...pbx.matchAll(/MARKETING_VERSION = ([^;]+);/g)].map((match) => match[1]);
-  assert.deepEqual(marketing, ['1.1.0', '1.1.0'], 'MARKETING_VERSION in both configurations');
+  assert.deepEqual(marketing, ['1.1.1', '1.1.1'], 'MARKETING_VERSION in both configurations');
   const builds = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = ([^;]+);/g)].map((match) => match[1]);
   assert.equal(new Set(builds).size, 1, 'the build number is the same in both configurations');
   assert.ok(Number(builds[0]) > 12, `the build number goes past the 1.0.0 builds: ${builds[0]}`);
 
   const verify = fs.readFileSync(path.join(repoRoot, 'scripts/ios/verify-ios-project.py'), 'utf8');
-  assert.ok(verify.includes('DEFAULT_MARKETING_VERSION = "1.1.0"'), 'the verifier defaults to 1.1.0');
+  assert.ok(verify.includes('DEFAULT_MARKETING_VERSION = "1.1.1"'), 'the verifier defaults to 1.1.1');
   assert.ok(verify.includes(`DEFAULT_BUILD_NUMBER = "${builds[0]}"`), 'the verifier defaults to the same build number');
 
-  assert.equal(readGame().properties.version, '1.1.0', 'the GDevelop project version');
-  assert.equal(groupCode('v0.6.5 Production Round Start + Main Menu').includes('ICE WOLF v1.1.0'), true,
-    'the build marker reads v1.1.0');
+  assert.equal(readGame().properties.version, '1.1.1', 'the GDevelop project version');
+  assert.equal(groupCode('v0.6.5 Production Round Start + Main Menu').includes('ICE WOLF v1.1.1'), true,
+    'the build marker reads v1.1.1');
 });
 
 test('the Pro product id is the same in the game and in the native plugin', () => {

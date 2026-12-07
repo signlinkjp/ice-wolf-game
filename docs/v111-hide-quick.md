@@ -36,3 +36,12 @@ show(nodes.quickHint, ICE_WOLF_ONLINE_QUICK_VISIBLE);
 
 No layout, copy or rule changes; `npm test` stays green with the strings the
 older lobby tests look for (`data-online-quick`, `command('quick')`).
+
+## The version it ships as
+
+This branch is also the 1.1.1 train, so the version now lives everywhere the
+verifier looks: `MARKETING_VERSION = 1.1.1` and `CURRENT_PROJECT_VERSION = 45` in
+both pbxproj configurations, `DEFAULT_MARKETING_VERSION` / `DEFAULT_BUILD_NUMBER`
+in `scripts/ios/verify-ios-project.py`, and `1.1.1` in `game.json`'s
+`properties.version` and `package.json`. The in-game marker (menu footer and the
+`BuildText` object) reads `ICE WOLF v1.1.1`.

@@ -361,13 +361,13 @@ test('the share and rejoin lines are in twelve languages, and only Japanese has 
 });
 
 /* ------------------------------------------------------------------ the build */
-test('the build is 1.1.0 (31) on every side, and npm test runs this file', () => {
+test('the build is 1.1.1 (45) on every side, and npm test runs this file', () => {
   const pbx = fs.readFileSync(path.join(repoRoot, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
   const builds = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = ([^;]+);/g)].map((match) => match[1]);
-  assert.deepEqual(builds, ['31', '31'], 'both configurations carry Build 31');
+  assert.deepEqual(builds, ['45', '45'], 'both configurations carry Build 45');
   const verify = fs.readFileSync(path.join(repoRoot, 'scripts/ios/verify-ios-project.py'), 'utf8');
-  assert.ok(verify.includes('DEFAULT_BUILD_NUMBER = "31"'), 'the verifier builds 31');
-  assert.equal(readGame().properties.version, '1.1.0', 'the GDevelop project stays 1.1.0');
+  assert.ok(verify.includes('DEFAULT_BUILD_NUMBER = "45"'), 'the verifier builds 45');
+  assert.equal(readGame().properties.version, '1.1.1', 'the GDevelop project stays 1.1.1');
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   assert.ok(pkg.scripts.test.includes('v116-build31.test.mjs'), 'npm test runs this file');
 });
