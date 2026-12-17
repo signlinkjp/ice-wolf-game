@@ -1,8 +1,15 @@
-# ICE WOLF — Three.js edition (v1.2.0 / Build 44 — 救助メーター・レーダー縮小・CPUが鬼を見て逃げる)
+# ICE WOLF — 2D＋3D edition (v1.3.0 / Build 46 — 1本のアプリで「2Dクラシック（無料）」と「3Dアドベンチャー（PRO）」)
 
 氷の上で遊ぶ人狼ゲーム。
 マスター鬼はずっと鬼で、触れるだけで人間を凍らせます。人狼鬼は5秒だけ変身して凍らせ、
 人間は凍った仲間を救助し、スイッチでゲートを開けて脱出するか、時間まで生き残れば勝ちです。
+
+Build 46 で、このアプリは **1本の中に2つのゲーム**を持ちます。起動するとモード選択（ランチャー）が出て、
+**2Dクラシック（無料）** = これまで App Store で公開してきた v1.1.1 の GDevelop 版、
+**3Dアドベンチャー（PRO）** = このリポジトリの Three.js 版、を選べます。PRO（`jp.signlink.IceWolf.pro`・買い切り）は
+v1.1.0 から使っている StoreKit 2 プラグインをそのまま使い、価格は `Product.displayPrice` を表示します。
+2D と 3D は同じ `iceWolfLanguage` / `iceWolfProOwned` を読み書きするので、言語と購入状態は3画面で一致します。
+詳細は `docs/v130-build46-changes.md`。
 
 このリポジトリは **v1.2.0 (Build 35) で GDevelop から Three.js に作り直し、Build 36 で音声・日本語起動・通知分離とステージの視認性、Build 37 で6ステージの2階形状と凍結カメラ・キャラ造形、Build 38 で1F/2Fの別フロア化・広大化・マスター鬼の常時鬼・接触凍結・オープニング・カメラ・スイッチ表記・教室閉じ込めを直したもの** です。
 そのうえで今回、**ルール・通信・ステージ構成はそのままに、Roblox 級の三人称カメラ・操作・明るいブロック調の見た目へ刷新**しました（`docs/v120-look-pass.md`。この刷新は Build 39 として TestFlight に配信）。
@@ -17,6 +24,8 @@ iOS シェル（`ios/`）・Bundle ID `jp.signlink.IceWolf`・課金 `jp.signlin
 アプリアイコン・Supabase の `games-realtime` は v1.1.0 からそのまま引き継いでいます。
 
 ```
+launcher/            モード選択（index.html / launcher.css / launcher.js / mode-return.js / hero）
+2d/                  2Dクラシック（GDevelop プロジェクト game.json・assets・seed・tests/pro）
 src/
   main.js            画面遷移・入力・ゲームループ・通信の接続
   config.js          すべての数値（速度・救助1.2秒・人狼5秒・最大3人狼・カメラ・デッドゾーン…）
@@ -45,14 +54,21 @@ src/
 
 ```bash
 npm ci
-npm run build        # src/ + assets/ + vendor/ + index.html + styles.css -> www/
-npm test             # ユニットテスト（ルール・ステージ・12言語・通信・ガード）
+npm run build        # src/ + assets/ + vendor/ + index.html + styles.css -> www3d/
+npm run assemble     # launcher/ + www3d/ + build2d/ -> www/（出荷する1本）
+npm test             # ユニットテスト（3D 243・2D PRO 265・ランチャー19）
+npm run test:3d      # 3Dだけ（tests/unit）
+npm run test:2d      # 2D PROだけ（2d/tests/pro）
 npm run verify       # npm test && build && iOSシェル検証
-npm run test:e2e     # 実ブラウザ検証（Chromium）＋ スクショ
+npm run test:e2e     # 実ブラウザ検証（3D 6ステージ＋統合ランチャー/2D/3D）＋ スクショ
 node scripts/verify-build41.mjs   # Build 41 の演出・変身・ランダム配置の実ブラウザ検証
 npm run ios:sync     # build + npx cap sync ios
 npm run ios:build    # 署名して IPA（--upload で TestFlight）
 ```
+
+2D の書き出し（CI の web-2d ジョブと同じ）は GDevelop 5.6.282 の
+`--run-command EXPORT_HTML5_EXTERNAL 2d/game.json` で `build2d/` を作ります。
+`npm run assemble` は `build2d/` が無いと止まります（2D を入れずに3Dだけ確かめたいときは `www3d/` を直接開く）。
 
 `npm run test:e2e` は Playwright（`PLAYWRIGHT_DIR` と `PLAYWRIGHT_BROWSERS_PATH`）を使います。
 スクリーンショットの保存先は `SHOT_DIR`（既定 `/workspace/downloads`）。

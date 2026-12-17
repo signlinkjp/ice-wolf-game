@@ -4,7 +4,8 @@
 #
 # This is the reproducible local/CI entry point for the iOS shell:
 #
-#   1. npm ci && npm run build                   (src/ + assets -> www/)
+#   1. npm ci && npm run build && assemble       (src/ + assets -> www3d/,
+#      2d export -> build2d/, launcher + both -> www/)
 #      (skipped with --skip-export when www/ was produced elsewhere)
 #   2. npx cap sync ios                          (www/ -> ios/App/App/public)
 #   3. static verification of the iOS shell      (scripts/ios/verify-ios-project.py)
@@ -29,6 +30,10 @@
 #
 #   ... --upload            # after the build passed, upload this exact IPA
 #   ... --skip-export       # reuse an existing www/ folder
+#
+# Build 46 needs the 2D export before it assembles: run the GDevelop HTML5
+# export (2d/game.json -> build2d/, exactly what the CI web-2d job does) first,
+# or hand in a www/ made by `node scripts/assemble.mjs` with --skip-export.
 #
 # Environment switches:
 #   ICEWOLF_UPLOAD_CONFIRM=1   required together with --upload
@@ -141,9 +146,9 @@ cleanup() {
 trap cleanup EXIT
 
 # --------------------------------------------------------------------------
-# 1. Web build (Three.js -> www/)
+# 1. Web build (Three.js -> www3d/, then launcher + 2d + 3d -> www/)
 # --------------------------------------------------------------------------
-step "web build (npm run build -> www/)"
+step "web build (npm run build -> www3d/ ; assemble -> www/)"
 if [ "$SKIP_EXPORT" = "yes" ]; then
   [ -f "$REPO_ROOT/www/index.html" ] || die "--skip-export was given but www/index.html does not exist"
   info "using the existing www/ folder"
@@ -157,10 +162,15 @@ else
   fi
   ( cd "$REPO_ROOT" && npm run build >>"$LOG_FILE" 2>&1 ) \
     || { tail -n 40 "$LOG_FILE" >&2; die "npm run build failed"; }
-  info "built $(du -sh "$REPO_ROOT/www" | cut -f1) into www/"
+  [ -d "$REPO_ROOT/build2d" ] || die "build2d/ is missing: export 2d/game.json with GDevelop (EXPORT_HTML5_EXTERNAL) into build2d/ first"
+  ( cd "$REPO_ROOT" && node scripts/assemble.mjs --three www3d --two build2d --out www >>"$LOG_FILE" 2>&1 ) \
+    || { tail -n 40 "$LOG_FILE" >&2; die "scripts/assemble.mjs failed"; }
+  info "assembled $(du -sh "$REPO_ROOT/www" | cut -f1) into www/"
 fi
 [ -f "$REPO_ROOT/www/index.html" ] || die "www/index.html is missing after the build"
-[ -f "$REPO_ROOT/www/src/main.js" ] || die "www/src/main.js is missing after the build"
+[ -f "$REPO_ROOT/www/launcher.js" ] || die "www/launcher.js is missing after the build"
+[ -f "$REPO_ROOT/www/2d/index.html" ] || die "www/2d/index.html is missing after the build"
+[ -f "$REPO_ROOT/www/3d/src/main.js" ] || die "www/3d/src/main.js is missing after the build"
 
 # --------------------------------------------------------------------------
 # 2. Capacitor CLI present
@@ -178,6 +188,7 @@ CAP_BIN="$REPO_ROOT/node_modules/.bin/cap"
 ( cd "$REPO_ROOT" && "$CAP_BIN" sync ios >>"$LOG_FILE" 2>&1 ) \
   || { tail -n 40 "$LOG_FILE" >&2; die "cap sync ios failed"; }
 [ -f "$REPO_ROOT/ios/App/App/public/index.html" ] || die "ios/App/App/public/index.html is missing after cap sync"
+[ -f "$REPO_ROOT/ios/App/App/public/3d/index.html" ] || die "ios/App/App/public/3d/index.html is missing after cap sync"
 info "public/ contains $(find "$REPO_ROOT/ios/App/App/public" -type f | wc -l | tr -d ' ') files"
 
 # --------------------------------------------------------------------------
@@ -189,8 +200,8 @@ info "public/ contains $(find "$REPO_ROOT/ios/App/App/public" -type f | wc -l | 
 # are not in the repository: the build writes them into the copied index.html.
 step "online config (Supabase Realtime -> window.ICE_WOLF_ONLINE_CONFIG)"
 python3 "$REPO_ROOT/scripts/ios/inject-online-config.py" \
-  --file "$REPO_ROOT/ios/App/App/public/index.html" \
-  || die "could not write the online config into ios/App/App/public/index.html"
+  --file "$REPO_ROOT/ios/App/App/public/3d/index.html" \
+  || die "could not write the online config into ios/App/App/public/3d/index.html"
 
 # --------------------------------------------------------------------------
 # 4. Static verification of the shell

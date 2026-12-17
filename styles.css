@@ -144,7 +144,11 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   border-color: #ffe7a8;
   box-shadow: 0 6px 16px rgba(214, 141, 16, 0.28), inset 0 1px 0 #fff6d8;
 }
-.pro-btn em { font-style: normal; font-size: calc(10px * var(--s)); opacity: 0.8; }
+.pro-btn { white-space: nowrap; }
+/* Build 46: at 844x390 the owned state used to wrap ("PRO 購入済 / み") inside
+ * the three-button row; the state stays on one line and keeps its own size. */
+.pro-btn em { font-style: normal; font-size: calc(9px * var(--s)); opacity: 0.8; white-space: nowrap; }
+.btn-row .pro-btn { min-width: 0; padding-left: calc(6px * var(--s)); padding-right: calc(6px * var(--s)); }
 
 /* ---------------- menu ---------------- */
 .screen {

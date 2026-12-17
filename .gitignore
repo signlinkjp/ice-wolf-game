@@ -2,9 +2,14 @@
 node_modules/
 npm-debug.log*
 
-# npm build output (npm run build -> www/, never committed)
+# build output (never committed)
+#   npm run build   -> www3d/   (the Three.js layer)
+#   GDevelop export -> build2d/ (the 2D layer)
+#   assemble        -> www/     (the shipping app: launcher + 2d + 3d)
 build/
+build2d/
 www/
+www3d/
 
 # Browser libraries used only by the local Playwright verification
 .browser-libs/

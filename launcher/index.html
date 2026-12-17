@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja" data-mode="launcher">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#05101f" />
+<title>ICE WOLF</title>
+<link rel="stylesheet" href="launcher.css" />
+</head>
+<body>
+<div id="app">
+  <section class="hero">
+    <img class="hero-art" src="launcher-hero.png" alt="" width="512" height="512" />
+    <div class="hero-word">ICE<span>WOLF</span></div>
+    <p class="hero-tag" data-i18n="tag"></p>
+    <div class="hero-badge">2D + 3D</div>
+  </section>
+
+  <section class="modes">
+    <header class="modes-head">
+      <h1 data-i18n="choose"></h1>
+      <p data-i18n="chooseSub"></p>
+    </header>
+
+    <button class="card card-2d" id="play2d" type="button">
+      <span class="card-mark" aria-hidden="true">2D</span>
+      <span class="card-tag free" data-i18n="free"></span>
+      <span class="card-title" data-i18n="title2d"></span>
+      <span class="card-sub" data-i18n="sub2d"></span>
+      <span class="card-cta" data-i18n="play"></span>
+    </button>
+
+    <button class="card card-3d" id="play3d" type="button">
+      <span class="card-mark" aria-hidden="true">3D</span>
+      <span class="card-tag pro" id="proTag">PRO</span>
+      <span class="card-title" data-i18n="title3d"></span>
+      <span class="card-sub" data-i18n="sub3d"></span>
+      <span class="card-cta" id="cta3d" data-i18n="play"></span>
+      <span class="lock" id="lock3d" aria-hidden="true">🔒</span>
+    </button>
+
+    <footer class="modes-foot">
+      <button class="link" id="langBtn" type="button" data-i18n="lang"></button>
+      <button class="link" id="textBtn" type="button" data-i18n="text"></button>
+      <button class="link" id="restore" type="button" data-i18n="restore"></button>
+      <button class="link" id="privacy" type="button" data-i18n="privacy"></button>
+      <span class="ver" id="ver"></span>
+    </footer>
+  </section>
+</div>
+
+<!-- PRO シート（ロック中の3Dを押したとき） -->
+<div class="sheet-wrap" id="proSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="proTitle">
+    <div class="sheet-head">
+      <span class="badge" id="sheetBadge">FREE</span>
+      <h2 id="proTitle">ICE WOLF PRO</h2>
+      <p data-i18n="proSub"></p>
+    </div>
+    <ul class="feat">
+      <li><b>3D</b><span data-i18n="f1"></span></li>
+      <li><b>+STAGE</b><span data-i18n="f2"></span></li>
+      <li><b>10 PLAYERS</b><span data-i18n="f3"></span></li>
+      <li><b>ONLINE</b><span data-i18n="f4"></span></li>
+    </ul>
+    <p class="price"><small data-i18n="priceLabel"></small><span id="price">—</span></p>
+    <button class="primary" id="buy" type="button" data-i18n="buy"></button>
+    <button class="ghost" id="restore2" type="button" data-i18n="restore"></button>
+    <button class="ghost" id="closeSheet" type="button" data-i18n="close"></button>
+    <p class="note" data-i18n="note"></p>
+  </div>
+</div>
+
+<!-- 言語シート（12言語） -->
+<div class="sheet-wrap" id="langSheet" hidden>
+  <div class="sheet sheet-narrow" role="dialog" aria-modal="true" aria-labelledby="langTitle">
+    <div class="sheet-head">
+      <h2 id="langTitle" data-i18n="langTitle"></h2>
+      <p data-i18n="langHint"></p>
+    </div>
+    <div class="lang-grid" id="langGrid"></div>
+    <button class="ghost" id="closeLang" type="button" data-i18n="close"></button>
+  </div>
+</div>
+
+<!-- 文字サイズシート -->
+<div class="sheet-wrap" id="textSheet" hidden>
+  <div class="sheet sheet-narrow" role="dialog" aria-modal="true" aria-labelledby="textTitle">
+    <div class="sheet-head">
+      <h2 id="textTitle" data-i18n="textTitle"></h2>
+      <p data-i18n="textHint"></p>
+    </div>
+    <div class="size-row" id="sizeRow">
+      <button class="ghost size" data-scale="s" type="button" data-i18n="small"></button>
+      <button class="ghost size" data-scale="m" type="button" data-i18n="medium"></button>
+      <button class="ghost size" data-scale="l" type="button" data-i18n="large"></button>
+    </div>
+    <button class="ghost" id="closeText" type="button" data-i18n="close"></button>
+  </div>
+</div>
+
+<!-- プライバシー -->
+<div class="sheet-wrap" id="privacySheet" hidden>
+  <div class="sheet sheet-narrow" role="dialog" aria-modal="true" aria-labelledby="privacyTitle">
+    <div class="sheet-head">
+      <h2 id="privacyTitle" data-i18n="privacyTitle"></h2>
+    </div>
+    <p class="privacy-body" data-i18n="privacyBody"></p>
+    <button class="ghost" id="closePrivacy" type="button" data-i18n="close"></button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+<script type="module" src="launcher.js"></script>
+</body>
+</html>

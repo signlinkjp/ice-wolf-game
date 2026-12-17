@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
- * Build the web layer: index.html + styles.css + src/ + vendor/ + assets/ -> www/
+ * Build the 3D web layer: index.html + styles.css + src/ + vendor/ + assets/ -> www3d/
+ *
+ * `scripts/assemble.mjs` then puts this folder beside the 2D export and the
+ * launcher to form the shipping `www/` (Build 46: one app, two games).
  *
  * The game is plain ES modules (no bundler), so "build" is: copy, check every
  * module parses, and write build-info.json. `npx cap sync ios` then copies
@@ -12,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
-const WWW = path.join(ROOT, 'www');
+const WWW = path.join(ROOT, 'www3d');
 
 async function listFiles(dir) {
   const out = [];
@@ -66,4 +69,4 @@ const version = {
 await writeFile(path.join(WWW, 'build-info.json'), `${JSON.stringify(version, null, 2)}\n`);
 
 const total = (await listFiles(WWW)).length;
-console.log(`built www/ — ${total} files, ${modules.length} modules, v${pkg.version} (Build ${version.build})`);
+console.log(`built www3d/ — ${total} files, ${modules.length} modules, v${pkg.version} (Build ${version.build})`);

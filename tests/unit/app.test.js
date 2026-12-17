@@ -28,18 +28,19 @@ async function sourceFiles(dir = 'src') {
 }
 
 test('version, bundle id and product id are the shipping ones', () => {
-  assert.equal(APP.version, '1.2.0');
-  assert.equal(APP.build, 44);
+  /* Build 46: one app, two games - 2D classic (free) + 3D adventure (PRO). */
+  assert.equal(APP.version, '1.3.0');
+  assert.equal(APP.build, 46);
   assert.equal(APP.bundleId, 'jp.signlink.IceWolf');
   assert.equal(APP.productId, 'jp.signlink.IceWolf.pro');
 });
 
-test('the iOS project carries 1.2.0 / 44 and the bundle id', async () => {
+test('the iOS project carries 1.3.0 / 46 and the bundle id', async () => {
   const pbx = await read('ios/App/App.xcodeproj/project.pbxproj');
   const builds = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]);
   const versions = [...pbx.matchAll(/MARKETING_VERSION = ([\d.]+);/g)].map((m) => m[1]);
-  assert.deepEqual(builds, ['44', '44']);
-  assert.deepEqual(versions, ['1.2.0', '1.2.0']);
+  assert.deepEqual(builds, ['46', '46']);
+  assert.deepEqual(versions, ['1.3.0', '1.3.0']);
   assert.equal((pbx.match(/PRODUCT_BUNDLE_IDENTIFIER = jp\.signlink\.IceWolf;/g) || []).length, 2);
   const cap = await read('capacitor.config.ts');
   assert.ok(cap.includes('webDir: "www"'));
@@ -151,18 +152,18 @@ test('all six stages declare both floors, doors and a gimmick where promised', (
 
 test('the built web layer is complete and self-contained', async () => {
   try {
-    await stat(path.join(ROOT, 'www/index.html'));
+    await stat(path.join(ROOT, 'www3d/index.html'));
   } catch {
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/build.mjs')], { cwd: ROOT, stdio: 'ignore' });
   }
   for (const rel of ['index.html', 'styles.css', 'src/main.js', 'src/core/rules.js', 'vendor/three.module.js', 'assets/ice_freeze.png', 'assets/floor_classic.png']) {
-    const s = await stat(path.join(ROOT, 'www', rel)).catch(() => null);
+    const s = await stat(path.join(ROOT, 'www3d', rel)).catch(() => null);
     assert.ok(s && s.size > 0, rel);
   }
-  const main = await read('www/src/main.js');
+  const main = await read('www3d/src/main.js');
   assert.ok(!/https?:\/\/[^'"\s]+\.(js|css)/.test(main), 'no remote script/style');
-  const info = JSON.parse(await read('www/build-info.json'));
-  assert.equal(info.build, 44);
+  const info = JSON.parse(await read('www3d/build-info.json'));
+  assert.equal(info.build, 46);
 });
 
 test('the workflow the owner pastes builds Three.js, not GDevelop', async () => {

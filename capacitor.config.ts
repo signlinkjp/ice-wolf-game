@@ -3,11 +3,12 @@ import type { CapacitorConfig } from "@capacitor/cli";
 /**
  * Capacitor configuration for the ICE WOLF iOS shell.
  *
- * `webDir` points at `www/`, the output of `npm run build` (Three.js ES modules
- * plus the hand-drawn assets). The build is produced by
- * `scripts/ios/build-and-upload-testflight.sh` or by
- * `docs/ios-testflight-threejs.yml`, and is copied into `ios/App/App/public/`
- * by `npx cap sync ios`.
+ * `webDir` points at `www/`, the assembled app: the mode launcher + `2d/`
+ * (GDevelop export) + `3d/` (Three.js ES modules and the hand-drawn assets).
+ * `npm run build` makes `www3d/`, the GDevelop export makes `build2d/`, and
+ * `node scripts/assemble.mjs` puts all three together into `www/`
+ * (`scripts/ios/build-and-upload-testflight.sh` or `docs/ios-testflight-2d3d.yml`
+ * do this in order). `npx cap sync ios` copies `www/` into `ios/App/App/public/`.
  *
  * There is no `server.url`: the game ships entirely offline inside the app
  * bundle, so the game never needs App Transport Security exceptions.

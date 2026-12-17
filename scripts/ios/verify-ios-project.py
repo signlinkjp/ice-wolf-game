@@ -10,7 +10,8 @@ Checked here:
   * the app icon is a 1024x1024 RGB PNG with no alpha (App Store requirement)
   * every asset the asset catalog references actually exists
   * capacitor.config.ts still points at appId / appName / webDir `www`
-  * the built www/ contains index.html, src/main.js, vendor/three.module.js
+  * the assembled www/ is the launcher + 2d/ (GDevelop) + 3d/ (Three.js), with
+    the "back to mode select" handle wired into both games
   * with --require-online-config: the web layer carries the Supabase project in
     window.ICE_WOLF_ONLINE_CONFIG before </head> (what makes a build online)
 
@@ -35,8 +36,8 @@ CAP_CONFIG = REPO_ROOT / "capacitor.config.ts"
 
 DEFAULT_BUNDLE_ID = "jp.signlink.IceWolf"
 DEFAULT_TEAM_ID = "TGBNH8WJV6"
-DEFAULT_MARKETING_VERSION = "1.2.0"
-DEFAULT_BUILD_NUMBER = "44"
+DEFAULT_MARKETING_VERSION = "1.3.0"
+DEFAULT_BUILD_NUMBER = "46"
 PRODUCT_ID = "jp.signlink.IceWolf.pro"
 
 failures: list[str] = []
@@ -241,7 +242,7 @@ def check_storekit() -> None:
         "the plugin has a file reference in the Xcode project",
     )
 
-    game = REPO_ROOT / "game.json"
+    game = REPO_ROOT / "2d" / "game.json"
     if game.is_file():
         try:
             data = json.loads(game.read_text(encoding="utf-8"))
@@ -283,10 +284,12 @@ def check_assets() -> None:
         name = image.get("filename")
         check(bool(name) and (splash_dir / name).is_file(), f"launch image {name} exists")
 
-    # Build 43: the launch screen is the game's own light ice with the current
-    # logo. The old dark key art used to flash at launch and read as the
-    # previous opening; a dark splash coming back is a regression.
+    # Build 46: the icon and the launch art are the published 1.1.1 pair (the
+    # half-ice / half-wolf character), which is a dark night scene. The
+    # storyboard background has to be that same dark navy or the letterbox
+    # bands flash, and a pale splash would be a different app opening.
     primary = splash_dir / "splash-2732x2732.jpg"
+    mean = None
     if primary.is_file():
         try:
             from PIL import Image  # noqa: PLC0415
@@ -295,15 +298,15 @@ def check_assets() -> None:
                 small = im.convert("L").resize((64, 64))
                 data = small.tobytes()
                 mean = sum(data) / max(1, len(data))
-            check(mean > 190, "launch screen is the light ice, not the old dark art", f"mean {mean:.0f}/255")
+            check(mean < 80, "launch screen is the 1.1.1 half-wolf night art", f"mean {mean:.0f}/255")
         except ImportError:
             notes.append("Pillow missing: splash brightness not measured")
-    # The storyboard's own background has to match, or the letterbox bands show.
     story = IOS_APP / "Base.lproj" / "LaunchScreen.storyboard"
     if story.is_file():
         text = story.read_text(encoding="utf-8")
         m = re.search(r'<color key="backgroundColor" red="([0-9.]+)" green="([0-9.]+)" blue="([0-9.]+)"', text)
-        check(bool(m) and float(m.group(1)) > 0.8 and float(m.group(3)) > 0.9, "launch storyboard background is the light ice", m.groups() if m else "no colour")
+        check(bool(m) and float(m.group(1)) < 0.2 and float(m.group(3)) < 0.3,
+              "launch storyboard background matches the dark launch art", m.groups() if m else "no colour")
 
 
 def check_capacitor_config() -> None:
@@ -322,21 +325,49 @@ def check_capacitor_config() -> None:
 
 
 def check_export(build_dir: Path) -> None:
-    """The npm build of the Three.js game (www/)."""
+    """The assembled app (www/): launcher + 2d/ + 3d/."""
     print(f"web build ({build_dir})")
-    check((build_dir / "index.html").is_file(), "index.html exists")
-    main = build_dir / "src" / "main.js"
-    check(main.is_file(), "src/main.js exists (the module entry point)")
-    check((build_dir / "vendor" / "three.module.js").is_file(),
-          "vendor/three.module.js is vendored (no CDN at runtime)")
-    check((build_dir / "assets" / "ice_freeze.png").is_file(),
-          "the hand-drawn assets shipped with the build")
-    check((build_dir / "src" / "core" / "rules.js").is_file(), "the rules module is present")
-    index = build_dir / "index.html"
-    if index.is_file():
-        html = index.read_text(encoding="utf-8", errors="replace")
-        check('src/main.js' in html, "index.html loads src/main.js")
-        check("gdevelop" not in html.lower(), "index.html no longer loads the GDevelop runtime")
+    check((build_dir / "index.html").is_file(), "index.html (the mode launcher) exists")
+    check((build_dir / "launcher.js").is_file(), "launcher.js exists")
+    check((build_dir / "launcher.css").is_file(), "launcher.css exists")
+    check((build_dir / "launcher-hero.png").is_file(), "the half-wolf hero art shipped")
+    check((build_dir / "mode-return.js").is_file(), "the mode-return handle shipped")
+
+    launcher = (build_dir / "index.html").read_text(encoding="utf-8", errors="replace")
+    check('type="module" src="launcher.js"' in launcher or 'type="module" src="launcher.js"' in launcher.replace("'", '"'),
+          "the launcher loads launcher.js as a module")
+    for element in ("proSheet", "langSheet", "play2d", "play3d"):
+        check(element in launcher, f"the launcher has #{element}")
+    script = (build_dir / "launcher.js").read_text(encoding="utf-8", errors="replace")
+    check("jp.signlink.IceWolf.pro" in script, "the launcher names the PRO product")
+    check("iceWolfLanguage" in script and "iceWolfProOwned" in script,
+          "the launcher shares the games' language and PRO keys")
+    check(script.count("'zh-Hans'") >= 1 and "'hi'" in script and "'id'" in script,
+          "the launcher carries all twelve languages")
+    check(not re.search(r"https?://[^'\"\s]+\.(?:js|css)", launcher + script),
+          "the launcher loads no remote script or stylesheet")
+
+    two = build_dir / "2d"
+    check((two / "index.html").is_file(), "2d/index.html exists (the GDevelop export)")
+    check((two / "code0.js").is_file(), "2d/code0.js exists")
+    check((two / "ice_freeze.png").is_file(), "the 2D assets shipped (a GDevelop export keeps them at its root)")
+    two_html = (two / "index.html").read_text(encoding="utf-8", errors="replace")
+    check('data-game="2d"' in two_html and "mode-return.js" in two_html,
+          "the 2D game carries the mode-return handle")
+
+    three = build_dir / "3d"
+    check((three / "index.html").is_file(), "3d/index.html exists (the Three.js page)")
+    check((three / "src" / "main.js").is_file(), "3d/src/main.js exists (the module entry point)")
+    check((three / "vendor" / "three.module.js").is_file(),
+          "3d/vendor/three.module.js is vendored (no CDN at runtime)")
+    check((three / "assets" / "ice_freeze.png").is_file(), "the hand-drawn 3D assets shipped")
+    check((three / "src" / "core" / "rules.js").is_file(), "the rules module is present")
+    three_html = (three / "index.html").read_text(encoding="utf-8", errors="replace")
+    check("src/main.js" in three_html, "3d/index.html loads src/main.js")
+    check("gdevelop" not in three_html.lower(), "3d/index.html no longer loads the GDevelop runtime")
+    check('data-game="3d"' in three_html and "mode-return.js" in three_html,
+          "the 3D game carries the mode-return handle")
+
     # No secrets in the build. The game contains the *names* of secret key
     # prefixes (it refuses them); an actual secret would be a long value.
     secret = re.compile(r"sb_secret_[A-Za-z0-9_-]{12,}|service_role[\"']?\s*[:=]\s*[\"'][A-Za-z0-9._-]{20,}")
@@ -356,8 +387,8 @@ def check_online_config(public_dir: Path) -> None:
     so a release build must carry it. A publishable (`sb_publishable_...`) or the
     legacy anon key is expected; a secret key must never be here.
     """
-    print(f"Online config ({public_dir}/index.html)")
-    index = public_dir / "index.html"
+    print(f"Online config ({public_dir}/3d/index.html)")
+    index = public_dir / "3d" / "index.html"
     if not index.is_file():
         fail(f"{index} is missing (cap sync did not produce the web layer)")
         return

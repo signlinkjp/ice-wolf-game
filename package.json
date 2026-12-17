@@ -1,20 +1,23 @@
 {
   "name": "ice-wolf",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "ICE WOLF — a 3D social-deduction freeze tag game (Three.js + Capacitor iOS shell)",
+  "description": "ICE WOLF — one app, two games: 2D classic (free) + 3D adventure (PRO), in a Capacitor iOS shell",
   "license": "UNLICENSED",
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
-    "test": "node --test tests/unit/*.test.js",
-    "test:e2e": "node scripts/verify-browser.mjs && node scripts/verify-browser-2.mjs && node scripts/verify-browser-3.mjs",
-    "verify": "npm test && npm run build && python3 scripts/ios/verify-ios-project.py",
-    "ios:sync": "npm run build && cap sync ios",
+    "test": "node --test tests/unit/*.test.js 2d/tests/pro/pro-strings.test.mjs 2d/tests/pro/pro-store.test.mjs 2d/tests/pro/scope-guard.test.mjs 2d/tests/pro/v110-stage.test.mjs 2d/tests/pro/v110-match.test.mjs 2d/tests/pro/v110-online.test.mjs 2d/tests/pro/v110-online-open.test.mjs 2d/tests/pro/v110-sync.test.mjs 2d/tests/pro/v110-online-guest-move.test.mjs 2d/tests/pro/v110-price-copy.test.mjs 2d/tests/pro/v110-phase2c.test.mjs 2d/tests/pro/v110-visual.test.mjs 2d/tests/pro/v111-gimmicks.test.mjs 2d/tests/pro/v111-rules.test.mjs 2d/tests/pro/v111-endings.test.mjs 2d/tests/pro/v112-build25.test.mjs 2d/tests/pro/v113-build26.test.mjs 2d/tests/pro/v114-build27.test.mjs 2d/tests/pro/v115-build29.test.mjs 2d/tests/pro/v116-build31.test.mjs",
+    "test:e2e": "node scripts/verify-browser.mjs && node scripts/verify-browser-2.mjs && node scripts/verify-browser-3.mjs && node scripts/verify-launcher.mjs",
+    "verify": "npm test && npm run build && npm run assemble && python3 scripts/ios/verify-ios-project.py",
+    "ios:sync": "npm run build && npm run assemble && cap sync ios",
     "ios:open": "cap open ios",
     "ios:build": "bash scripts/ios/build-and-upload-testflight.sh",
-    "ios:upload": "bash scripts/ios/build-and-upload-testflight.sh --upload"
+    "ios:upload": "bash scripts/ios/build-and-upload-testflight.sh --upload",
+    "assemble": "node scripts/assemble.mjs",
+    "test:3d": "node --test tests/unit/*.test.js",
+    "test:2d": "node --test 2d/tests/pro/*.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "8.6.2",

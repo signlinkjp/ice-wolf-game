@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
- * A dependency-free static server for www/ (used by `npm start` and the
- * browser verification script).
+ * A dependency-free static server (used by `npm start` and the browser
+ * verification scripts).
+ *
+ * Build 46: the shipping app is `www/` (launcher + 2d/ + 3d/), while the 3D
+ * game's own acceptance run plays the Three.js layer alone from `www3d/`.
+ * `startServer(port, dir)` picks the folder; `npm start` serves the app.
  */
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(fileURLToPath(new URL('../www/', import.meta.url)));
+const REPO = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -21,7 +25,8 @@ const TYPES = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
-export function startServer(port = 8899) {
+export function startServer(port = 8899, dir = 'www') {
+  const ROOT = path.resolve(REPO, dir);
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');

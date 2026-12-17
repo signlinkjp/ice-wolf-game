@@ -34,7 +34,7 @@ function check(name, condition, detail = '') {
 }
 
 const errors = [];
-const server = await startServer(PORT);
+const server = await startServer(PORT, 'www3d');
 const browser = await chromium.launch({
   executablePath: path.join(BROWSERS, 'chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell'),
   args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
