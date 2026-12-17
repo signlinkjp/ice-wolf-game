@@ -8,6 +8,7 @@
  * Exit code 0 = every check passed.
  */
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,15 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const PLAYWRIGHT_DIR = process.env.PLAYWRIGHT_DIR || '/workspace/work/dcd-b17/';
 const BROWSERS = process.env.PLAYWRIGHT_BROWSERS_PATH || '/workspace/work/dcd-b17/browsers';
-const LIB_DIR = process.env.BROWSER_LIBS || path.join(ROOT, '.browser-libs/usr/lib/x86_64-linux-gnu');
+/* The shared libraries Chromium needs: an explicit BROWSER_LIBS wins, then the
+ * repo's own .browser-libs/ (gitignored), then the machine-wide copies this
+ * workspace keeps. A missing directory is skipped instead of breaking the run. */
+const LIB_DIR = [
+  process.env.BROWSER_LIBS,
+  path.join(ROOT, '.browser-libs/usr/lib/x86_64-linux-gnu'),
+  '/workspace/.browser-libs2/usr/lib/x86_64-linux-gnu',
+  '/workspace/.browser-libs/usr/lib/x86_64-linux-gnu',
+].filter((dir) => dir && existsSync(dir)).join(':');
 process.env.PLAYWRIGHT_BROWSERS_PATH = BROWSERS;
 process.env.LD_LIBRARY_PATH = [LIB_DIR, process.env.LD_LIBRARY_PATH].filter(Boolean).join(':');
 
