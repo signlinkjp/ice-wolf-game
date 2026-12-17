@@ -1,38 +1,22 @@
 # ============================================================
-# ICE WOLF — iOS TestFlight（Three.js 版 / Build 35）
-#
-# ★ これは「貼り替え用」のワークフローです（トモアキさんの権限境界）。
-#   GitHub 連携の権限では .github/workflows/ を直接更新できないため、
-#   このファイルの中身をそのままコピーして
-#     .github/workflows/ios-testflight.yml
-#   を上書きしてください。貼り替えるまでは、既存の GDevelop 版
-#   ワークフローは game.json を探して止まります（古いビルドが
-#   TestFlight に出ることはありません）。
+# ICE WOLF — iOS TestFlight（2D＋3D 統合版 / 1.3.0 Build 46）
 #
 # 何をするか:
-#   npm ci → npm test → npm run build（www/ 生成）
-#   → npx cap sync ios（www/ → ios/App/App/public）
-#   → Supabase の online config を index.html に注入
-#   → scripts/ios/verify-ios-project.py でシェル検証
-#   → xcodebuild archive / -exportArchive → altool で TestFlight
+#   job web-2d   (ubuntu)  GDevelop 5.6.282 で 2d/game.json を HTML5 書き出し → build2d/
+#   job web-3d   (ubuntu)  npm ci && npm test && npm run build → www3d/
+#   job assemble (ubuntu)  launcher/ + www3d/ + build2d/ → www/（3本を1つに組み立て）
+#   job testflight (macos) npx cap sync ios → archive → IPA → altool（任意でTestFlightへ）
 #
-# ビルド番号・表示バージョンは pbxproj から読みます（固定値を書きません）。
-# いまは MARKETING_VERSION = 1.2.0 / CURRENT_PROJECT_VERSION = 35。
-# 次のビルドは pbxproj の CURRENT_PROJECT_VERSION を上げるだけで、
-# このワークフローは書き換え不要です。
+# 入力は今の3D版と同じ2つだけ（confirm_bundle_id / upload_to_testflight）。
+# ビルド番号・表示バージョンは pbxproj から読む（いまは 1.3.0 / 46）。
 #
-# 必要な Secrets（既存リポジトリと同じ値）:
-#   APPLE_TEAM_ID                   … TGBNH8WJV6
-#   APPSTORE_CONNECT_KEY_ID         … App Store Connect API キーの Key ID
-#   APPSTORE_CONNECT_ISSUER_ID      … Issuer ID
-#   APPSTORE_CONNECT_PRIVATE_KEY    … AuthKey_*.p8 の中身
-#   （ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_P8 でも可）
-#   任意: ICEWOLF_SUPABASE_URL / ICEWOLF_SUPABASE_ANON_KEY
-#         （未設定なら本番 games-realtime が使われます）
-#
-# ※ 1行目は必ず「# 」で始まる YAML コメントのままにしてください。
+# このリポジトリ側で済んでいること（release/1.3.0-2d3d）:
+#   * launcher/ 一式（index.html / launcher.css / launcher.js / launcher-hero.png / mode-return.js）
+#   * 2d/game.json と 2d/assets/・2d/seed/・2d/tests/pro/（2Dブランチから取り込み）
+#   * scripts/assemble.mjs、scripts/build.mjs の出力先 www3d/、
+#     scripts/ios/verify-ios-project.py の統合版チェック
 # ============================================================
-name: ICE WOLF iOS TestFlight (Three.js)
+name: ICE WOLF iOS TestFlight (2D+3D)
 
 on:
   workflow_dispatch:
@@ -58,12 +42,77 @@ concurrency:
 env:
   BUNDLE_ID: jp.signlink.IceWolf
   PBXPROJ: ios/App/App.xcodeproj/project.pbxproj
+  GDEVELOP_ZIP_URL: https://github.com/4ian/GDevelop/releases/download/v5.6.282/GDevelop-5-5.6.282-linux.zip
+  GDEVELOP_SHA256: c1d23616562befbde242412913785dacb0bb15a79e8c101c1553dc729b1e0472
+  EXPORT_ASSETS: floor_frostlab.png wall_frostlab.png ice_freeze.png pad_speed.png pad_warp.png menu_hero.png
 
 jobs:
-  preflight:
-    name: Web preflight（テスト・ビルド・シェル検証）
+  web-2d:
+    name: 2D — GDevelop HTML5 書き出し
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GDevelop runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libasound2t64 xvfb unzip curl
+
+      - name: Download and checksum GDevelop 5.6.282
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/gdevelop.zip "$GDEVELOP_ZIP_URL"
+          echo "$GDEVELOP_SHA256  /tmp/gdevelop.zip" | sha256sum -c -
+          mkdir -p /tmp/gdevelop
+          unzip -q /tmp/gdevelop.zip -d /tmp/gdevelop
+          GDEVELOP_BIN="$(find /tmp/gdevelop -type f -name gdevelop -perm -111 | head -n 1)"
+          test -n "$GDEVELOP_BIN"
+          echo "GDEVELOP_BIN=$GDEVELOP_BIN" >> "$GITHUB_ENV"
+          echo "GDevelop 5.6.282 verified ($GDEVELOP_SHA256)"
+
+      - name: Guard the 2D project file
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          with open('2d/game.json', encoding='utf-8') as handle:
+              data = json.load(handle)
+          assert data['properties']['name'].strip() == 'ICE WOLF'
+          assert data['properties']['version'] == '1.1.1'
+          assert any(layout.get('name') == 'FROST LAB' for layout in data.get('layouts', []))
+          print('2d/game.json parses and still describes ICE WOLF 1.1.1 / FROST LAB')
+          PY
+
+      - name: Export HTML5 (EXPORT_HTML5_EXTERNAL -> 2d/build -> build2d/)
+        run: |
+          set -euo pipefail
+          rm -rf 2d/build build2d
+          cd 2d
+          xvfb-run -a "$GDEVELOP_BIN" --no-sandbox --disable-update-check \
+            --run-command EXPORT_HTML5_EXTERNAL "$PWD/game.json"
+          cd ..
+          test -f 2d/build/index.html
+          test -f 2d/build/code0.js
+          for asset in $EXPORT_ASSETS; do
+            test -f "2d/build/$asset" || { echo "MISSING FROM EXPORT: $asset" >&2; exit 1; }
+          done
+          mv 2d/build build2d
+          du -sh build2d
+
+      - name: Hand the 2D export to the assemble job
+        uses: actions/upload-artifact@v4
+        with:
+          name: icewolf-2d
+          path: build2d/
+          retention-days: 3
+          if-no-files-found: error
+
+  web-3d:
+    name: 3D — ユニットテスト（3D 243 + 2D 265 + ランチャー）と www3d/
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -79,71 +128,89 @@ jobs:
           set -euo pipefail
           test "$CONFIRM" = "$BUNDLE_ID"
 
-      - name: Read the version from the iOS project
-        run: |
-          set -euo pipefail
-          BUILD_NUMBER=$(grep -m1 -E 'CURRENT_PROJECT_VERSION = [0-9]+;' "$PBXPROJ" | sed -E 's/.*CURRENT_PROJECT_VERSION = ([0-9]+);.*/\1/')
-          MARKETING_VERSION=$(grep -m1 -E 'MARKETING_VERSION = [0-9.]+;' "$PBXPROJ" | sed -E 's/.*MARKETING_VERSION = ([0-9.]+);.*/\1/')
-          test -n "$BUILD_NUMBER" || { echo "::error::pbxproj に CURRENT_PROJECT_VERSION がありません"; exit 1; }
-          test -n "$MARKETING_VERSION" || { echo "::error::pbxproj に MARKETING_VERSION がありません"; exit 1; }
-          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
-          echo "MARKETING_VERSION=$MARKETING_VERSION" >> "$GITHUB_ENV"
-          echo "ビルド番号: $BUILD_NUMBER / 表示バージョン: $MARKETING_VERSION"
-
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Unit tests (rules, stages, i18n, online)
+      - name: Unit tests (3D rules, 2D PRO, the launcher)
         run: npm test
 
-      - name: Build the web layer
+      - name: Build the Three.js layer (www3d/)
         run: npm run build
 
-      - name: Guard the built game
+      - name: Guard the built 3D game
+        run: |
+          set -euo pipefail
+          test -f www3d/index.html
+          test -f www3d/src/main.js
+          test -f www3d/vendor/three.module.js
+          test -f www3d/assets/ice_freeze.png
+          grep -q 'src/main.js' www3d/index.html
+          grep -q "ice-wolf-room-" www3d/src/online.js
+          grep -q 'IceWolfStoreKit' www3d/src/iap.js
+          grep -q 'jp.signlink.IceWolf.pro' www3d/src/config.js
+          ! grep -q 'gdevelop' www3d/index.html
+          echo "3D web build OK"
+
+      - name: Hand the 3D build to the assemble job
+        uses: actions/upload-artifact@v4
+        with:
+          name: icewolf-3d
+          path: www3d/
+          retention-days: 3
+          if-no-files-found: error
+
+  assemble:
+    name: 2D＋3D を1つの www/ に組み立てる
+    needs: [web-2d, web-3d]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Take both web builds
+        uses: actions/download-artifact@v4
+        with:
+          name: icewolf-2d
+          path: build2d
+      - uses: actions/download-artifact@v4
+        with:
+          name: icewolf-3d
+          path: www3d
+
+      - name: Assemble www/
+        run: node scripts/assemble.mjs --three www3d --two build2d --out www
+
+      - name: Guard the assembled app
         run: |
           set -euo pipefail
           test -f www/index.html
-          test -f www/src/main.js
-          test -f www/src/core/rules.js
-          test -f www/vendor/three.module.js
-          test -f www/assets/ice_freeze.png
-          grep -q 'src/main.js' www/index.html
-          grep -q "ice-wolf-room-" www/src/online.js
-          grep -q 'IceWolfStoreKit' www/src/iap.js
-          grep -q 'jp.signlink.IceWolf.pro' www/src/config.js
-          grep -q 'data-controls' www/styles.css
-          ! grep -q 'gdevelop' www/index.html
-          echo "web build OK (build $BUILD_NUMBER)"
+          test -f www/launcher.js
+          test -f www/mode-return.js
+          test -f www/2d/index.html
+          test -f www/2d/code0.js
+          test -f www/3d/index.html
+          test -f www/3d/src/main.js
+          grep -q 'data-game="2d"' www/2d/index.html
+          grep -q 'data-game="3d"' www/3d/index.html
+          grep -q 'jp.signlink.IceWolf.pro' www/launcher.js
+          python3 scripts/ios/verify-ios-project.py --build-dir www
+          du -sh www
 
-      - name: Verify the iOS shell
-        run: python3 scripts/ios/verify-ios-project.py --build-dir www
-
-      - name: Guard the iOS project contract
-        run: |
-          set -euo pipefail
-          test -f ios/App/App/Info.plist
-          test -f ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
-          test -f ios/App/App/StoreKitPlugin.swift
-          test -f ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme
-          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = jp.signlink.IceWolf;' "$PBXPROJ"
-          grep -q "CURRENT_PROJECT_VERSION = $BUILD_NUMBER;" "$PBXPROJ"
-          grep -q 'webDir: "www"' capacitor.config.ts
-          python3 - <<'PY'
-          import os, plistlib, pathlib, re
-          plist = plistlib.loads(pathlib.Path('ios/App/App/Info.plist').read_bytes())
-          assert plist['CFBundleDisplayName'] == 'ICE WOLF', plist['CFBundleDisplayName']
-          pbx = pathlib.Path(os.environ['PBXPROJ']).read_text()
-          numbers = [int(n) for n in re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', pbx)]
-          assert len(numbers) == 2, f'ビルド番号は2箇所（Debug/Release）: {numbers}'
-          assert len(set(numbers)) == 1, f'2箇所のビルド番号が違います: {numbers}'
-          assert numbers[0] == int(os.environ['BUILD_NUMBER']), 'pbxproj と解決したビルド番号が違います'
-          assert re.search(r'MARKETING_VERSION = 1\.2\.0;', pbx), 'MARKETING_VERSION が 1.2.0 でない'
-          print('iOS project contract OK (build %s)' % os.environ['BUILD_NUMBER'])
-          PY
+      - name: Hand the assembled app to the iOS job
+        uses: actions/upload-artifact@v4
+        with:
+          name: icewolf-www
+          path: www/
+          retention-days: 3
+          if-no-files-found: error
 
   testflight:
     name: Xcode で署名 → IPA → TestFlight
-    needs: preflight
+    needs: [assemble]
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -172,9 +239,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$TEAM_ID" || { echo "::error::APPLE_TEAM_ID が未設定です"; exit 1; }
-          test -n "$ASC_KEY_ID" || { echo "::error::APPSTORE_CONNECT_KEY_ID（または ASC_API_KEY_ID）が未設定です"; exit 1; }
-          test -n "$ASC_ISSUER_ID" || { echo "::error::APPSTORE_CONNECT_ISSUER_ID（または ASC_API_ISSUER_ID）が未設定です"; exit 1; }
-          test -n "$ASC_PRIVATE_KEY" || { echo "::error::APPSTORE_CONNECT_PRIVATE_KEY（または ASC_API_KEY_P8）が未設定です"; exit 1; }
+          test -n "$ASC_KEY_ID" || { echo "::error::APPSTORE_CONNECT_KEY_ID が未設定です"; exit 1; }
+          test -n "$ASC_ISSUER_ID" || { echo "::error::APPSTORE_CONNECT_ISSUER_ID が未設定です"; exit 1; }
+          test -n "$ASC_PRIVATE_KEY" || { echo "::error::APPSTORE_CONNECT_PRIVATE_KEY が未設定です"; exit 1; }
           echo "Secrets present."
 
       - name: Xcode environment
@@ -212,32 +279,34 @@ jobs:
           Path(os.environ["AUTH_KEY_PATH"]).write_text(value + "\n", encoding="utf-8")
           PY
           chmod 600 "$AUTH_KEY_PATH"
-          if ! openssl pkey -in "$AUTH_KEY_PATH" -noout >/dev/null 2>&1; then
-            echo "::error::ASC_PRIVATE_KEY が正しい .p8（PEM秘密鍵）ではありません。AuthKey_*.p8 の中身を丸ごとコピーしてください。"
-            exit 1
-          fi
+          openssl pkey -in "$AUTH_KEY_PATH" -noout >/dev/null 2>&1 || { echo "::error::ASC_PRIVATE_KEY が正しい .p8 ではありません"; exit 1; }
           mkdir -p "$HOME/.appstoreconnect/private_keys"
           cp "$AUTH_KEY_PATH" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
           echo "AUTH_KEY_PATH=$AUTH_KEY_PATH" >> "$GITHUB_ENV"
 
-      - name: Build the web layer and sync Capacitor
+      - name: Take the assembled app
+        uses: actions/download-artifact@v4
+        with:
+          name: icewolf-www
+          path: www
+
+      - name: Sync Capacitor
         shell: bash
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run build
           npx cap sync ios
           test -f ios/App/App/public/index.html
-          test -f ios/App/App/public/src/main.js
-          test -f ios/App/App/public/vendor/three.module.js
-          test -f ios/App/App/public/assets/ice_freeze.png
+          test -f ios/App/App/public/launcher.js
+          test -f ios/App/App/public/2d/index.html
+          test -f ios/App/App/public/3d/src/main.js
           echo "Capacitor sync OK"
 
-      - name: Inject the online project
+      - name: Inject the online project and verify the shell
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/ios/inject-online-config.py --file ios/App/App/public/index.html
+          python3 scripts/ios/inject-online-config.py --file ios/App/App/public/3d/index.html
           python3 scripts/ios/verify-ios-project.py \
             --build-dir www \
             --public-dir ios/App/App/public \
@@ -326,10 +395,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: icewolf-threejs-testflight-evidence
+          name: icewolf-2d3d-testflight-evidence
           path: |
             build/release/*.log
-            build/release/*.json
             build/release/IPA_SHA256.txt
+            build/release/altool-*.json
+          retention-days: 7
           if-no-files-found: warn
-          retention-days: 30
