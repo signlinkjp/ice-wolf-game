@@ -58,7 +58,7 @@ tests/unit/launcher.test.js  ランチャーの19テスト（12言語・PROス�
 | `npm run build` | `www3d/` 66ファイル・v1.3.0 (Build 46) |
 | `node scripts/assemble.mjs` | `www/` **242ファイル・13.3MB**（launcher + 2d 7.6MB + 3d 5.8MB） |
 | `python3 scripts/ios/verify-ios-project.py --build-dir www` | **ALL CHECKS PASSED** |
-| `node scripts/verify-launcher.mjs`（844×390・日本語・Chromium） | **38/38 checks** |
+| `node scripts/verify-launcher.mjs`（844×390・日本語・Chromium） | **41/41 checks**（言語がランチャー→3Dへ渡ることも含む） |
 | `scripts/verify-browser.mjs` / `-2` / `-3`（3Dの受け入れ検証・www3d を実ブラウザで） | **71 + 38 + 73 = 182/182 checks**（6ステージ・救助/スイッチ・カメラ・軽量性・ランタイムエラーなし） |
 | スクショ目視 | `downloads/icewolf-130-preview/` の6枚（下記） |
 

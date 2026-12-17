@@ -256,6 +256,39 @@ try {
     await context.close();
   }
 
+  /* ================= 2b. the language travels to the 3D game ============== */
+  console.log('language shared with the 3D game');
+  {
+    /* No language in the seed: this block proves the launcher's own choice is
+     * what the next page reads, so nothing may pre-set it on every load. */
+    const context = await phoneContext();
+    await context.addInitScript(() => {
+      try {
+        localStorage.setItem('iceWolfProOwned', '1');
+        localStorage.setItem('iceWolfOpeningSeenV2', '1');
+      } catch { /* private mode */ }
+    });
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(`language: ${error.message}`));
+    await page.goto(`${base}/index.html?lang=ja`);
+    await page.waitForSelector('#play3d', { state: 'visible' });
+    await page.click('#langBtn');
+    await page.waitForSelector('#langSheet', { state: 'visible' });
+    await page.click('#langGrid .lang:nth-child(2)'); // English
+    await page.waitForTimeout(120);
+    await page.click('#play3d');
+    await page.waitForURL(/\/3d\/index\.html/, { timeout: 20000 });
+    await page.waitForSelector('#menu', { state: 'visible', timeout: 30000 });
+    await page.waitForTimeout(1500);
+    const start = (await page.textContent('#startBtn') || '').trim();
+    check('a language picked in the launcher arrives in the 3D game', /START/i.test(start), start || '(empty)');
+    const tagline = (await page.textContent('#tagline') || '').trim();
+    check('and the 3D tagline is in that language', /wolf/i.test(tagline), tagline || '(empty)');
+    const stored = await page.evaluate(() => localStorage.getItem('iceWolfLanguage'));
+    check('the 3D game sees iceWolfLanguage = en', stored === 'en', String(stored));
+    await context.close();
+  }
+
   /* ================================ 3. 3D ================================= */
   console.log('3D home + return handle');
   {
