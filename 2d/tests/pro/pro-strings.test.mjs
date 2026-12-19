@@ -33,6 +33,46 @@ test('the table carries every Pro line in all twelve languages', () => {
   i18n.setLang('ja');
 });
 
+test('the 2D classic speaks Japanese in Japanese mode (Build 47 player feedback)', () => {
+  const { i18n } = createI18n();
+  const expected = {
+    'menu.start': 'ゲーム開始 ›',
+    'menu.how': '遊び方',
+    'menu.record': '戦績',
+    'menu.settings': '設定',
+    'stage.menu': 'ステージ',
+    'online.menu': 'オンライン',
+    'back': '戻る',
+    'how.title': '遊び方',
+    'record.title': '戦績',
+    'record.games': '試合数',
+    'record.wolfWins': '人狼の勝ち',
+    'record.humanWins': '人間の勝ち',
+    'settings.title': '設定',
+    'reveal.title': 'あなたの役割',
+    'reveal.wolf': '人狼',
+    'reveal.human': '人間',
+    'countdown.start': 'スタート',
+    'result.title': '結果',
+    'result.newRound': 'もう一度',
+    'result.mainMenu': 'メインメニュー'
+  };
+  i18n.setLang('ja');
+  for (const [key, line] of Object.entries(expected)) {
+    assert.equal(i18n.t(key), line, `ja ${key}`);
+  }
+  /* Only the Japanese column changed: the English column is what it was. */
+  i18n.setLang('en');
+  assert.equal(i18n.t('menu.start'), 'START GAME ›');
+  assert.equal(i18n.t('menu.how'), 'HOW TO PLAY');
+  assert.equal(i18n.t('menu.record'), 'RECORD');
+  assert.equal(i18n.t('menu.settings'), 'SETTINGS');
+  assert.equal(i18n.t('stage.menu'), 'STAGE');
+  assert.equal(i18n.t('online.menu'), 'ONLINE');
+  assert.equal(i18n.t('reveal.title'), 'YOUR ROLE');
+  assert.equal(i18n.t('result.mainMenu'), 'MAIN MENU');
+});
+
 test('the whole 12-language table still audits clean after the Pro lines', () => {
   const { i18n } = createI18n();
   const audit = i18n.audit();

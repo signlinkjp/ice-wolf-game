@@ -249,6 +249,17 @@ test('the mode-return handle is injected by a tag the games can read', async () 
   assert.ok(assemble.includes('data-game="${game}"'), 'the assembler tags each game');
 });
 
+test('the mode-return handle appears on a menu only and is hidden during a match', async () => {
+  const js = await read('launcher/mode-return.js');
+  assert.ok(js.includes("btn.style.display = open ? '' : 'none'"), 'the handle follows the menu state');
+  assert.ok(js.includes("btn.dataset.menu = 'closed'"), 'a hidden handle records that no menu is open');
+  assert.ok(!js.includes('CANDIDATES.play'), 'there is no play-screen placement any more');
+  const place = js.indexOf('function place()');
+  const hideAt = js.indexOf("btn.style.display = open ? '' : 'none'", place);
+  const measureAt = js.indexOf('getBoundingClientRect()', place);
+  assert.ok(hideAt > place && hideAt < measureAt, 'the handle is hidden before any placement is measured');
+});
+
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
   return {

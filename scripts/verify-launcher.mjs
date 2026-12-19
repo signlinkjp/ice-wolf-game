@@ -12,9 +12,12 @@
  *      price is passed with ?price= — in the app it is Product.displayPrice)
  *   3. the launcher, PRO: the 3D card unlocked
  *   4. the 3D home: the "❄ モード" handle sits where no button or label is, and
- *      pressing it comes back to the launcher
- *   5. the 2D home: the same handle on the GDevelop export, and back again
- *   6. the 3D play screen: the handle moves off the menu panel and clears the HUD
+ *      pressing it comes back to the launcher; during a match it is hidden
+ *      (Build 47 player feedback) and EXIT to the menu brings it back
+ *   5. the 2D home: the same handle on the GDevelop export, the menu buttons
+ *      read Japanese in Japanese mode, and the handle goes back to the launcher;
+ *      during a 2D match the handle is hidden too
+ *   6. the 3D play screen: no handle over the HUD or the move stick
  *
  * Screenshots land in downloads/icewolf-130-preview/.
  * Exit code 0 = every check passed.
@@ -325,13 +328,23 @@ try {
     const hudShown = await page.isVisible('#hud');
     check('the 3D play screen opens (HUD visible)', hudShown);
     if (hudShown) {
-      const playAnchor = await page.getAttribute('#iwModeReturn', 'data-anchor');
-      check('on the 3D play screen the handle moves to the free left edge', playAnchor === 'left-center', String(playAnchor));
-      const playHandle = await rectOf(page, '#iwModeReturn');
-      const playHits = intersections(playHandle, await visibleBoxes(page, AVOID_3D));
-      check('the handle covers no HUD element during play',
-        playHits.length === 0, playHits.map((h) => `${h.tag}${h.text ? `(${h.text})` : ''}`).join(', '));
-      await shot(page, '3d-play-with-return.png');
+      /* Build 47: the handle is hidden for the whole match — it sat right above
+       * the move stick and the HUD's EXIT leads home. */
+      check('the ❄ モード handle is hidden during 3D play', !(await page.isVisible('#iwModeReturn')),
+        `data-menu=${await page.getAttribute('#iwModeReturn', 'data-menu')}`);
+      check('the hidden handle takes no space over the stick',
+        await page.$eval('#iwModeReturn', (node) => getComputedStyle(node).display === 'none'));
+      await shot(page, '3d-play.png');
+
+      /* the way back: EXIT opens the sheet, its second button is the main menu */
+      await page.click('#exitBtn');
+      await page.waitForSelector('#sheet', { state: 'visible', timeout: 5000 });
+      await page.click('#sheetBody .btn:not(.primary)');
+      await page.waitForSelector('#menu', { state: 'visible', timeout: 10000 });
+      await page.waitForTimeout(1500);
+      check('EXIT to the menu brings the ❄ モード handle back', await page.isVisible('#iwModeReturn'));
+      const homeAgain = await page.getAttribute('#iwModeReturn', 'data-anchor');
+      check('and it is back in the menu spot (top-left)', homeAgain === 'top-left', String(homeAgain));
     }
 
     await page.click('#iwModeReturn');
@@ -374,11 +387,42 @@ try {
       return top === node || node.contains(top);
     });
     check('nothing is painted over the 2D handle', reachable);
-    await shot(page, '2d-home-with-return.png');
+
+    /* Build 47: in Japanese mode the 2D classic's own menu speaks Japanese. */
+    const labels = await page.$$eval('.iw-screen.iw-show .iw-btn', (nodes) =>
+      nodes.map((node) => (node.textContent || '').replace(/\s+/g, ' ').trim()));
+    const wants = ['ゲーム開始 ›', 'ステージ', 'オンライン', '遊び方', '戦績', '設定'];
+    for (const want of wants) {
+      check(`the 2D home button reads 「${want}」 in Japanese mode`,
+        labels.some((line) => line === want || line.startsWith(`${want} `) || line.startsWith(want)), labels.join(' / '));
+    }
+    const english = labels.filter((line) => /^(START GAME|STAGE|ONLINE|HOW TO PLAY|RECORD|SETTINGS)/.test(line));
+    check('no 2D home button is left in English', english.length === 0, english.join(', '));
+    await shot(page, '2d-home-ja.png');
 
     await page.click('#iwModeReturn');
     await page.waitForURL(/\/index\.html/, { timeout: 15000 });
     check('the handle returns to the launcher from 2D', page.url().endsWith('/index.html'), page.url());
+    await context.close();
+  }
+
+  /* ================= 4b. 2D play hides the mode handle ==================== */
+  console.log('2D play hides the handle');
+  {
+    const context = await seededContext({ pro: false });
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(`2d play: ${error.message}`));
+    await page.goto(`${base}/2d/index.html`);
+    await page.waitForSelector('canvas', { timeout: 30000 });
+    await page.waitForTimeout(2500);
+    await page.mouse.click(280, 140); // 日本語 on the first-launch language screen
+    await page.waitForTimeout(3000);
+    check('the 2D home shows the handle before starting', await page.isVisible('#iwModeReturn'));
+    await page.click('.iw-screen.iw-show .iw-btn[data-action="start"]');
+    await page.waitForTimeout(3500);
+    check('the ❄ モード handle is hidden once the 2D match starts', !(await page.isVisible('#iwModeReturn')),
+      `data-menu=${await page.getAttribute('#iwModeReturn', 'data-menu')}`);
+    await shot(page, '2d-play.png');
     await context.close();
   }
 } catch (error) {

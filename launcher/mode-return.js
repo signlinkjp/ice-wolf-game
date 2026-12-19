@@ -2,16 +2,20 @@
  *
  * `scripts/assemble.mjs` adds one line to each game's index.html:
  *   <script src="../mode-return.js" data-game="2d|3d"></script>
- * The games themselves are not touched. The handle lives on top of the page as
- * a small pill, and where it sits is decided by measurement, not by guesswork:
+ * The games themselves are not touched, except for this handle. It lives on
+ * top of the page as a small pill and appears on a menu only — the 3D menu or
+ * the 2D menu overlay. While a match is running it is hidden: the HUD's EXIT
+ * and the game's own menus already lead back, and in 3D play the pill sat
+ * right above the move stick (Build 46 player feedback).
+ *
+ * Where it sits on a menu is decided by measurement, not by guesswork:
  *
  *   3D home  -> top-left corner, in the open sky above the menu panel
- *   3D play  -> the left edge, halfway down (no HUD there)
- *   2D       -> the left edge, halfway down (the menu art leaves it empty)
+ *   2D home  -> the left edge, halfway down (the menu art leaves it empty)
  *
  * If the first spot would cover a button, a HUD card or the menu panel, the
  * next candidate is used, so a later HUD change cannot bury the handle in a
- * label. It fades back after four seconds so it never pulls the eye from play.
+ * label.
  *
  * z-index 2147483647 is deliberate: the 2D game builds its menu as a DOM
  * overlay at 2147483400, and a handle under it could neither be seen nor
@@ -60,7 +64,6 @@
     '#iwModeReturn.iw-anchor-top-left{left:calc(6px + env(safe-area-inset-left,0px));top:calc(6px + env(safe-area-inset-top,0px));border-radius:12px;}',
     '#iwModeReturn.iw-anchor-bottom-left{left:calc(6px + env(safe-area-inset-left,0px));bottom:calc(6px + env(safe-area-inset-bottom,0px));border-radius:12px;}',
     '#iwModeReturn.iw-anchor-top-right{right:calc(6px + env(safe-area-inset-right,0px));top:calc(6px + env(safe-area-inset-top,0px));border-radius:12px;}',
-    'body.iw-mode-faded #iwModeReturn{opacity:.72;}',
   ].join('');
   (document.head || document.documentElement).appendChild(css);
 
@@ -76,10 +79,10 @@
     location.href = '../index.html';
   });
 
-  /* ---- where the handle may go ---- */
+  /* ---- where the handle may go (menus only; hidden during a match) ---- */
   var CANDIDATES = game === '3d'
-    ? { menu: ['top-left', 'left-center', 'top-right', 'bottom-left'], play: ['left-center', 'top-left', 'bottom-left', 'top-right'] }
-    : { menu: ['left-center', 'bottom-left', 'top-left', 'top-right'], play: ['left-center', 'bottom-left', 'top-left', 'top-right'] };
+    ? ['top-left', 'left-center', 'top-right', 'bottom-left']
+    : ['left-center', 'bottom-left', 'top-left', 'top-right'];
 
   /* Elements the handle must never cover (the games' own controls and labels). */
   var AVOID = [
@@ -133,28 +136,25 @@
   function place() {
     if (!btn.isConnected) return;
     var open = menuIsOpen();
-    var list = open ? CANDIDATES.menu : CANDIDATES.play;
-    var chosen = list[list.length - 1];
-    for (var i = 0; i < list.length; i += 1) {
-      btn.className = 'iw-theme-' + game + ' iw-anchor-' + list[i];
+    /* Hidden for the whole match; only a menu shows the handle. */
+    btn.style.display = open ? '' : 'none';
+    if (!open) {
+      btn.dataset.menu = 'closed';
+      return;
+    }
+    var chosen = CANDIDATES[CANDIDATES.length - 1];
+    for (var i = 0; i < CANDIDATES.length; i += 1) {
+      btn.className = 'iw-theme-' + game + ' iw-anchor-' + CANDIDATES[i];
       void btn.offsetWidth;
       var rect = btn.getBoundingClientRect();
       /* A element painted over the handle would make it unreachable. */
       var top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       var reachable = top === btn || btn.contains(top);
-      if (reachable && !overlaps(rect)) { chosen = list[i]; break; }
+      if (reachable && !overlaps(rect)) { chosen = CANDIDATES[i]; break; }
     }
     btn.className = 'iw-theme-' + game + ' iw-anchor-' + chosen;
     btn.dataset.anchor = chosen;
-    btn.dataset.menu = open ? 'open' : 'closed';
-
-    /* Solid while a menu is on screen; it only fades back into the game. */
-    clearTimeout(place.fadeTimer);
-    if (open) {
-      document.body.classList.remove('iw-mode-faded');
-    } else {
-      place.fadeTimer = setTimeout(function () { document.body.classList.add('iw-mode-faded'); }, 5000);
-    }
+    btn.dataset.menu = 'open';
   }
 
   function start() {
@@ -181,17 +181,6 @@
       var open = menuIsOpen();
       if (open !== (btn.dataset.menu === 'open')) place();
     }, 1200);
-
-    /* Any touch brings the handle back to full strength for five seconds. */
-    var wake = function () {
-      document.body.classList.remove('iw-mode-faded');
-      clearTimeout(place.fadeTimer);
-      if (btn.dataset.menu !== 'open') {
-        place.fadeTimer = setTimeout(function () { document.body.classList.add('iw-mode-faded'); }, 5000);
-      }
-    };
-    window.addEventListener('touchstart', wake, { passive: true });
-    window.addEventListener('mousedown', wake, { passive: true });
   }
 
   if (document.readyState === 'loading') {
