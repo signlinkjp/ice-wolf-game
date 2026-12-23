@@ -166,8 +166,8 @@ try {
     check('the 3D card is locked', await page.$eval('#play3d', (node) => node.classList.contains('locked')));
     check('the locked 3D button says PROで解放',
       (await page.textContent('#cta3d') || '').trim() === 'PROで解放', await page.textContent('#cta3d'));
-    check('the version line shows 1.3.0 · 46',
-      (await page.textContent('#ver') || '').trim() === 'v1.3.0 · 46', await page.textContent('#ver'));
+    check('the version line shows 1.3.1 · 47',
+      (await page.textContent('#ver') || '').trim() === 'v1.3.1 · 47', await page.textContent('#ver'));
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.documentElement.scrollHeight <= innerHeight + 1);
     check('the launcher fits the phone screen with no scroll', fits);
     const texts = await page.$$eval('.card-title', (nodes) => nodes.map((n) => n.textContent.trim()));
