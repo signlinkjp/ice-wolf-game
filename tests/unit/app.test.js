@@ -28,7 +28,7 @@ async function sourceFiles(dir = 'src') {
 }
 
 test('version, bundle id and product id are the shipping ones', () => {
-  /* Build 46: one app, two games - 2D classic (free) + 3D adventure (PRO). */
+  /* Build 47: one app, two games - 2D classic (free) + 3D adventure (PRO). */
   assert.equal(APP.version, '1.3.1');
   assert.equal(APP.build, 47);
   assert.equal(APP.bundleId, 'jp.signlink.IceWolf');
@@ -163,7 +163,7 @@ test('the built web layer is complete and self-contained', async () => {
   const main = await read('www3d/src/main.js');
   assert.ok(!/https?:\/\/[^'"\s]+\.(js|css)/.test(main), 'no remote script/style');
   const info = JSON.parse(await read('www3d/build-info.json'));
-  assert.equal(info.build, 46);
+  assert.equal(info.build, 47);
 });
 
 test('the workflow the owner pastes builds Three.js, not GDevelop', async () => {
