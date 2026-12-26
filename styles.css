@@ -1218,6 +1218,41 @@ html[data-controls="stick"] .stick { pointer-events: auto; }
 .result-card.wolf .result-title { color: #d92b49; }
 .result-sub { margin: 0; font-size: calc(14px * var(--s)); color: var(--ink-2); font-weight: 700; }
 .result-summary { margin: 0.2em 0 0.8em; font-size: calc(12px * var(--s)); color: var(--muted); }
+/* でいのスタジオ IW-3: 結果画面でだけ明かす人狼の正体 */
+.result-wolves {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(4px * var(--s));
+  margin: 0 0 calc(10px * var(--s));
+  padding: calc(8px * var(--s)) calc(14px * var(--s));
+  border-radius: calc(14px * var(--s));
+  background: #fff4f6;
+  border: 1.5px solid #ffc9d3;
+  max-width: 100%;
+}
+.wolf-reveal-title { font-size: calc(11px * var(--s)); font-weight: 800; letter-spacing: 0.14em; color: #b3213c; }
+.wolf-reveal-list { display: flex; flex-direction: column; gap: calc(3px * var(--s)); }
+.wolf-reveal-row { display: flex; align-items: center; gap: calc(6px * var(--s)); font-size: calc(15px * var(--s)); font-weight: 800; color: var(--ink); }
+.wolf-reveal-icon { font-size: calc(17px * var(--s)); line-height: 1; }
+.wolf-reveal-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(28px * var(--s));
+  height: calc(28px * var(--s));
+  padding: 0 calc(6px * var(--s));
+  border-radius: 999px;
+  background: #e23b57;
+  color: #ffffff;
+  font-size: calc(14px * var(--s));
+  font-weight: 900;
+  box-shadow: 0 3px 8px rgba(226, 59, 87, 0.35);
+}
+.wolf-reveal-row.werewolf .wolf-reveal-badge { background: #a545d8; box-shadow: 0 3px 8px rgba(165, 69, 216, 0.3); }
+.wolf-reveal-role { color: #b3213c; font-size: calc(12.5px * var(--s)); font-weight: 800; }
+.wolf-reveal-row.werewolf .wolf-reveal-role { color: #7c2aa8; }
+.wolf-reveal-name { color: var(--ink-2); font-weight: 800; }
 .result-buttons { display: flex; gap: calc(10px * var(--s)); flex-wrap: wrap; justify-content: center; }
 
 /* ---------------- stamps ---------------- */

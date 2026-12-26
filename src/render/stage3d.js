@@ -238,11 +238,6 @@ function makeWalls(stage) {
   const group = new THREE.Group();
   const occluders = [];
   const capTex = blockTexture(stage.palette.cap);
-  const innerMat = standard({
-    map: brickTexture(stage.palette.wall, { repeatX: 4, repeatY: 1, rows: 3, cols: 6 }),
-    color: '#ffffff',
-    roughness: 0.84,
-  });
   const sideMat = standard({
     map: brickTexture(stage.palette.wallSide, { repeatX: 3, repeatY: 1, rows: 3, cols: 5 }),
     color: '#ffffff',
@@ -250,9 +245,8 @@ function makeWalls(stage) {
   });
   const pillarMats = [];
   // One bright strip line per wall: it draws the top edge of the block, which
-  // is what makes a blocky room read at a glance. Outer walls own theirs so the
-  // camera can fade the line together with the wall.
-  const edgeMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 });
+  // is what makes a blocky room read at a glance. Every wall owns its line so
+  // the camera can fade it together with the wall (でいのスタジオ IW-1).
   // Build 41: one cap material and one pillar material for the whole stage.
   // Build 40 created them per wall; with the maze and the classrooms adding
   // sixty walls a match, that leaked enough shader programs to break the
@@ -274,30 +268,38 @@ function makeWalls(stage) {
       const h = outer ? ARENA.outerH : ARENA.wallH;
       const along = Math.max(w.w, w.d);
       // Outer walls get their own materials so the camera can fade exactly the
-      // one standing between it and the player. Inner walls are low enough to
-      // never need it and share one material.
+      // one standing between it and the player. でいのスタジオ IW-1: inner walls
+      // (0.9 m) are registered the same way now — from a low camera a low wall
+      // hides the body behind it too — so each one owns the same look (the
+      // brick map itself is cached and shared).
       const wallMat = outer
         ? standard({
           map: brickTexture(stage.palette.wall, { repeatX: Math.max(2, Math.round(along / 3)), repeatY: 1, rows: 3, cols: 5 }),
           color: '#ffffff',
           roughness: 0.82,
         })
-        : innerMat;
+        : standard({
+          map: brickTexture(stage.palette.wall, { repeatX: 4, repeatY: 1, rows: 3, cols: 6 }),
+          color: '#ffffff',
+          roughness: 0.84,
+        });
+      const ownCap = outer ? capMat : capMat.clone();
+      // What the camera fades when this inner wall hides the player.
+      const fadeMats = outer ? null : [wallMat, ownCap];
       const mesh = box(w.w, h, w.d, wallMat);
       mesh.position.set(w.x, h / 2, w.z);
       group.add(mesh);
 
       // Snow on top of every wall (the Build 34 look, now real geometry).
-      const cap = box(w.w + 0.16, 0.22, w.d + 0.16, capMat);
+      const cap = box(w.w + 0.16, 0.22, w.d + 0.16, ownCap);
       cap.position.set(w.x, h + 0.09, w.z);
       group.add(cap);
       // The lit edge of the cap.
-      const ownEdge = outer
-        ? new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 })
-        : edgeMat;
+      const ownEdge = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.72 });
       const edge = box(w.w + 0.22, 0.07, w.d + 0.22, ownEdge, { cast: false });
       edge.position.set(w.x, h + 0.23, w.z);
       group.add(edge);
+      if (fadeMats) fadeMats.push(ownEdge);
 
       if (along > 4) {
         // Pilasters give long walls a rhythm instead of one flat slab.
@@ -315,12 +317,15 @@ function makeWalls(stage) {
       }
       if (w.w > 2) {
         // A darker plinth keeps big walls from looking like floating slabs.
-        const plinth = box(w.w + 0.08, 0.3, w.d + 0.08, sideMat);
+        const ownSide = outer ? sideMat : sideMat.clone();
+        const ownStripe = outer ? stripeMat : stripeMat.clone();
+        const plinth = box(w.w + 0.08, 0.3, w.d + 0.08, ownSide);
         plinth.position.set(w.x, 0.15, w.z);
         group.add(plinth);
-        const stripe = box(w.w + 0.1, 0.14, w.d + 0.1, stripeMat);
+        const stripe = box(w.w + 0.1, 0.14, w.d + 0.1, ownStripe);
         stripe.position.set(w.x, h - 0.35, w.z);
         group.add(stripe);
+        if (fadeMats) fadeMats.push(ownSide, ownStripe);
       }
       if (outer) {
         occluders.push({
@@ -330,11 +335,26 @@ function makeWalls(stage) {
             hw: w.w / 2,
             hd: w.d / 2,
             h,
-            mats: [wallMat, capMat, ownEdge],
+            mats: [wallMat, ownCap, ownEdge],
             fade: 1,
             // A boundary wall is never "just under the lens": the camera pulls
             // in front of it instead of hovering over its top edge.
             always: true,
+          },
+        });
+      } else {
+        // でいのスタジオ IW-1: a low wall fades like an outer wall when it stands
+        // between the camera and the player. h stays ARENA.wallH so the camera
+        // boom (which only collides with taller solids) never pulls in on it.
+        occluders.push({
+          solid: {
+            x: w.x,
+            z: w.z,
+            hw: w.w / 2,
+            hd: w.d / 2,
+            h,
+            mats: fadeMats,
+            fade: 1,
           },
         });
       }
@@ -1049,6 +1069,24 @@ function makeShow(stage) {
     manta.position.set(HALL_CENTRE_LOCAL(1) - 20, 3.4, 0);
     group.add(manta);
     show.manta = manta;
+    // でいのスタジオ IW-4: the giant manta swims between the camera and the rink
+    // (y ≈ 3.2 m) and used to hide the player's body. It is a fade-only
+    // occluder whose footprint follows it every frame; when it crosses the
+    // line between the camera and the player it turns see-through.
+    const mantaSolid = { x: 0, z: 0, hw: 3.4, hd: 3.0, h: 4.4, mats: [], fade: 1, fadeOnly: true };
+    manta.traverse((o) => {
+      if (!o.isMesh) return;
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) {
+        if (!m || !m.color || mantaSolid.mats.includes(m)) continue;
+        if (m.userData.occlBase === undefined) {
+          m.userData.occlBase = m.opacity;
+          m.userData.occlTransparent = Boolean(m.transparent);
+        }
+        mantaSolid.mats.push(m);
+      }
+    });
+    show.occluders = [{ solid: mantaSolid }];
     const pod = makeSeaPod();
     group.add(pod.group);
     show.pod = pod;
@@ -1058,6 +1096,8 @@ function makeShow(stage) {
       const time = now / 1000;
       const phase = (time * 0.12) % 1;
       manta.position.set(-54 + phase * 64, 3.2 + Math.sin(time * 0.8) * 0.35, Math.sin(time * 0.5) * 6);
+      mantaSolid.x = manta.position.x;
+      mantaSolid.z = manta.position.z;
       manta.rotation.y = Math.PI / 2 + Math.sin(time * 0.4) * 0.25;
       manta.rotation.z = Math.sin(time * 1.4) * (on ? 0.22 : 0.08);
       if (on) {
@@ -1731,14 +1771,24 @@ function makeAmbience(stage) {
   return { group, update, skyMeshes };
 }
 
-function occluderOf(object3d, x, z, hw, hd, h) {
+function occluderOf(object3d, x, z, hw, hd, h, extra = null) {
   const mats = [];
   object3d.traverse((o) => {
     if (!o.isMesh) return;
     const list = Array.isArray(o.material) ? o.material : [o.material];
-    for (const m of list) if (m && m.color) mats.push(m);
+    for (const m of list) {
+      if (!m || !m.color || mats.includes(m)) continue;
+      // でいのスタジオ IW-4: a material that is already see-through (glass,
+      // fins) keeps its own opacity — the fade multiplies it instead of
+      // replacing it (view.js updateOcclusion).
+      if (m.userData.occlBase === undefined) {
+        m.userData.occlBase = m.opacity;
+        m.userData.occlTransparent = Boolean(m.transparent);
+      }
+      mats.push(m);
+    }
   });
-  return { solid: { x, z, hw, hd, h, mats, fade: 1 } };
+  return { solid: { x, z, hw, hd, h, mats, fade: 1, ...(extra || {}) } };
 }
 
 export function buildStage(stage) {
@@ -1788,9 +1838,16 @@ export function buildStage(stage) {
     if (p.type === 'tent') occluders.push(occluderOf(mesh, p.x, p.z, 1.8, 1.8, 2.6));
     if (p.type === 'hearth') occluders.push(occluderOf(mesh, p.x, p.z, 1.4, 0.8, 1.7));
     if (p.type === 'hull') occluders.push(occluderOf(mesh, p.x, p.z, 1.2, 0.3, 2.6));
+    // でいのスタジオ IW-4: the aquarium's tank, coral and floating fish only turn
+    // see-through (fadeOnly) — they never pull the camera boom in.
+    if (p.type === 'tank') occluders.push(occluderOf(mesh, p.x, p.z, 0.6, 1.7, 3.6, { fadeOnly: true }));
+    if (p.type === 'coral') occluders.push(occluderOf(mesh, p.x, p.z, 0.7, 0.7, 1.2, { fadeOnly: true }));
+    if (p.type === 'fish') occluders.push(occluderOf(mesh, p.x, p.z, 0.9, 0.7, 4.4, { fadeOnly: true }));
   }
   const show = makeShow(stage);
   group.add(show.group);
+  // でいのスタジオ IW-4: the aquarium's manta carries its own moving occluder.
+  if (show.occluders) occluders.push(...show.occluders);
 
   // School shutters: a real door that falls across the corridor. It sits high
   // in its frame while the corridor is open and slams down when the chime ends

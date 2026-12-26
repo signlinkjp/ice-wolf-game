@@ -616,6 +616,8 @@ const T = {
   'result.summary': ['凍結 {f}人・救助 {r}回・スイッチ {s}個', '{f} frozen · {r} rescued · {s} switches', '冻结{f}人・救助{r}次・开关{s}个', '凍結{f}人・救助{r}次・開關{s}個', '얼음 {f}명 · 구출 {r}회 · 스위치 {s}개', '{f} congelados · {r} rescates · {s} interruptores', '{f} gelés · {r} sauvetages · {s} interrupteurs', '{f} eingefroren · {r} gerettet · {s} Schalter', '{f} congelados · {r} resgates · {s} interruptores', '{f} congelati · {r} salvataggi · {s} interruttori', '{f} जमे · {r} बचाए · {s} स्विच', '{f} beku · {r} diselamatkan · {s} sakelar'],
   'result.again': ['もう一度', 'PLAY AGAIN', '再来一局', '再來一局', '다시 하기', 'OTRA VEZ', 'REJOUER', 'NOCHMAL', 'JOGAR DE NOVO', 'RIGIOCA', 'फिर खेलें', 'MAIN LAGI'],
   'result.menu': ['メニューへ', 'MAIN MENU', '返回菜单', '返回選單', '메뉴로', 'AL MENÚ', 'AU MENU', 'ZUM MENÜ', 'AO MENU', 'AL MENU', 'मेन्यू', 'MENU UTAMA'],
+  /* でいのスタジオ IW-3: the wolf's identity is revealed on the result screen only. */
+  'result.wolfReveal': ['人狼の正体', 'THE WOLF WAS', '人狼的真面目', '人狼的真面目', '늑대의 정체', 'EL LOBO ERA', 'C’ÉTAIT LE LOUP', 'DER WOLF WAR', 'O LOBO ERA', 'IL LUPO ERA', 'भेड़िया यह था', 'SERIGALA ITU'],
 
   /* ---------------- stamps ---------------- */
   'stamp.help': ['助けて！', 'Help me!', '救命！', '救命！', '도와줘!', '¡Ayuda!', 'À l’aide !', 'Hilfe!', 'Ajuda!', 'Aiuto!', 'मदद!', 'Tolong!'],

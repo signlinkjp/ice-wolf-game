@@ -205,6 +205,44 @@ export class Audio {
     }
   }
 
+  /** A short snow/ice crunch buffer, made once and reused by every step. */
+  stepNoise(ctx) {
+    if (this.stepBuf && this.stepBuf.sampleRate === ctx.sampleRate) return this.stepBuf;
+    const len = Math.floor(ctx.sampleRate * 0.11);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+    this.stepBuf = buf;
+    return buf;
+  }
+
+  /**
+   * でいのスタジオ IW-2: one footstep on the ice. `gain` is how loud, `pitch`
+   * the crunch timbre, `weight` (0..1) adds a low wolf tread underneath. Soft
+   * on purpose: it sits under the BGM, never on top of it.
+   */
+  footstep(gain = 0.08, pitch = 1, weight = 0) {
+    const ctx = this.ensure();
+    if (!ctx || !this.soundOn) return;
+    if (ctx.state !== 'running') this.resume();
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.stepNoise(ctx);
+    src.playbackRate.value = pitch;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 760 * pitch;
+    filter.Q.value = 0.9;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    src.connect(filter).connect(env).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.12);
+    if (weight > 0) this.tone(74 * pitch, 0.11, 'sine', gain * 0.9 * weight, -24);
+  }
+
   startMusic(stageId = 'classic') {
     this.stageId = stageId;
     if (!this.bgmOn || !this.unlocked) return;

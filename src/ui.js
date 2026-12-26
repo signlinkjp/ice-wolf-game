@@ -815,7 +815,52 @@ export class UI {
       r: match.stats.rescued,
       s: match.stats.switches,
     });
+    // でいのスタジオ IW-3: only here, after the match is over, does the table
+    // learn who the wolf was. Nothing in the HUD or during play shows it.
+    this.showWolfReveal(match);
     this.el.winner.classList.add('hidden');
+  }
+
+  /** Result screen: the wolf's seat letter, name and type, one line each. */
+  showWolfReveal(match) {
+    const host = $('resultWolves');
+    if (!host) return;
+    host.textContent = '';
+    const rows = wolfRevealRows(match);
+    host.classList.toggle('hidden', rows.length === 0);
+    if (!rows.length) return;
+    const title = document.createElement('span');
+    title.className = 'wolf-reveal-title';
+    title.textContent = t('result.wolfReveal');
+    host.append(title);
+    const list = document.createElement('div');
+    list.className = 'wolf-reveal-list';
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = `wolf-reveal-row ${row.role === 'firstWolf' ? 'master' : 'werewolf'}`;
+      const icon = document.createElement('span');
+      icon.className = 'wolf-reveal-icon';
+      icon.textContent = '🐺';
+      icon.setAttribute('aria-hidden', 'true');
+      const badge = document.createElement('b');
+      badge.className = 'wolf-reveal-badge';
+      badge.textContent = row.notice;
+      line.append(icon, badge);
+      // A CPU is known by its seat letter; an online player by the name over
+      // its head. Show the name when it says something the badge does not.
+      if (row.name && row.name !== row.notice) {
+        const name = document.createElement('span');
+        name.className = 'wolf-reveal-name';
+        name.textContent = row.name;
+        line.append(name);
+      }
+      const role = document.createElement('span');
+      role.className = 'wolf-reveal-role';
+      role.textContent = t(row.roleKey);
+      line.append(role);
+      list.append(line);
+    }
+    host.append(list);
   }
 
   hideResult() {
@@ -1203,6 +1248,25 @@ export class UI {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/**
+ * でいのスタジオ IW-3: every wolf of a finished match, in seat order. Pure so
+ * the unit test can check the reveal without a DOM.
+ */
+export function wolfRevealRows(match) {
+  if (!match || !Array.isArray(match.actors)) return [];
+  const seatLetter = (seat) => (seat === 0 ? 'YOU' : String.fromCharCode(65 + seat - 1));
+  return match.actors
+    .filter((a) => a && (a.role === 'firstWolf' || a.role === 'werewolf'))
+    .sort((a, b) => a.seat - b.seat)
+    .map((a) => ({
+      seat: a.seat,
+      notice: seatLetter(a.seat),
+      name: a.displayName || a.name || seatLetter(a.seat),
+      role: a.role,
+      roleKey: a.role === 'firstWolf' ? 'role.wolf.label' : 'role.werewolf.label',
+    }));
 }
 
 export { TEXT_SIZES };

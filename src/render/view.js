@@ -514,13 +514,17 @@ export class View {
       s.fade += (want - s.fade) * 0.18;
       if (Math.abs(s.fade - want) < 0.004) s.fade = want;
       for (const m of s.mats) {
-        const transparent = s.fade < 0.995;
+        // でいのスタジオ IW-1/IW-4: some occluders are already see-through (the
+        // aquarium glass, the manta's fins). Fading multiplies their own opacity
+        // instead of replacing it, and never turns their transparency off.
+        const base = m.userData.occlBase ?? 1;
+        const transparent = s.fade < 0.995 || m.userData.occlTransparent === true;
         if (m.transparent !== transparent) {
           m.transparent = transparent;
           m.depthWrite = !transparent;
           m.needsUpdate = true;
         }
-        m.opacity = s.fade;
+        m.opacity = s.fade * base;
       }
       const ddx = Math.max(Math.abs(px - s.x) - s.hw, 0);
       const ddz = Math.max(Math.abs(pz - s.z) - s.hd, 0);
@@ -592,7 +596,9 @@ export class View {
     let best = 1;
     for (const occ of view.occluders) {
       const s = occ.solid;
-      if (!s || !(s.h > 0.9)) continue;
+      // A fade-only occluder (the manta gliding through the lens, a glass tank)
+      // never moves the camera boom: it only turns see-through.
+      if (!s || !(s.h > 0.9) || s.fadeOnly) continue;
       const range = segmentRectRange(pivot.x, pivot.z, ex, ez, s.x, s.z, s.hw, s.hd);
       if (!range) continue;
       const t0 = Math.max(0, Math.min(1, range[0]));

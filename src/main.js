@@ -7,7 +7,7 @@
  */
 import { APP, ACTOR, CAMERA, CONTROLS, DEFAULT_SETTINGS, FROZEN_CAM, MATCH, RESCUE, STORAGE, SWITCH, ONLINE } from './config.js';
 import { STAGE_BY_ID, STAGES, stageById } from './data/stages.js';
-import { createMatch, stepMatch, mulberry32, gimmickPhase, syncShutDoors, isWolfRole, canTransform } from './core/rules.js';
+import { createMatch, stepMatch, mulberry32, gimmickPhase, syncShutDoors, isWolfRole, canTransform, isWolfForm } from './core/rules.js';
 import { brain } from './core/ai.js';
 import { floorCenter, isWalkable } from './core/geometry.js';
 import { i18n, t, stampText, STAMP_IDS } from './i18n.js';
@@ -122,6 +122,10 @@ class App {
     this.gaugeKind = null;
     this.gaugeRatio = 0;
     this.gaugeUntil = 0;
+    // でいのスタジオ IW-2: footstep clocks (own steps and nearby bodies).
+    this.nextStep = 0;
+    this.stepFlip = false;
+    this.nearStepAt = new Map();
 
     const canvas = document.getElementById('scene');
     this.view = new View(canvas);
@@ -342,6 +346,9 @@ class App {
     this.phase = 'brief';
     this.countdown = 0;
     this.resultTimer = 0;
+    this.nextStep = 0;
+    this.stepFlip = false;
+    this.nearStepAt.clear();
     this.lastCount = null;
     this.lastAnnounce = null;
     this.ui.hideAll();
@@ -839,6 +846,7 @@ class App {
     this.view.updateActors(m, dt);
     this.view.updateCamera(m, dt, this.settings.camera);
     this.updateHud();
+    this.updateFootsteps();
     audio.stageId = this.stage.id;
   }
 
@@ -884,6 +892,49 @@ class App {
     this.view.updateActors(m, dt);
     this.view.updateCamera(m, dt, this.settings.camera);
     this.updateHud();
+    this.updateFootsteps();
+  }
+
+  /**
+   * でいのスタジオ IW-2: soft footsteps on the ice. The player's own steps sound
+   * while running; other bodies on the same floor are a quiet crunch only when
+   * they are close. A wolf in its wolf body treads a little heavier — that is a
+   * body the table can already see — while a werewolf in human form sounds
+   * exactly like everyone else, so the sound never gives a hidden wolf away.
+   */
+  updateFootsteps() {
+    const m = this.match;
+    if (!m || !this.settings.sound) return;
+    const now = performance.now();
+    const p = m.actors[0];
+    if (!p) return;
+    const stride = 270; // ms between steps at running speed
+    if (p.state === 'active' && !p.out && !p.ride && p.moving) {
+      if (now >= this.nextStep) {
+        const own = isWolfForm(p);
+        audio.footstep(own ? 0.08 : 0.07, this.stepFlip ? 1.05 : 0.95, own ? 0.8 : 0);
+        this.stepFlip = !this.stepFlip;
+        this.nextStep = now + stride;
+      }
+    } else {
+      this.nextStep = 0;
+    }
+    const RANGE = 6.5;
+    for (const a of m.actors) {
+      if (a.seat === 0) continue;
+      const live = a.state === 'active' && !a.out && !a.ride && a.moving && a.floor === p.floor;
+      const d = live ? Math.hypot(a.x - p.x, a.z - p.z) : Infinity;
+      if (d > RANGE) {
+        this.nearStepAt.delete(a.seat);
+        continue;
+      }
+      if (now < (this.nearStepAt.get(a.seat) || 0)) continue;
+      this.nearStepAt.set(a.seat, now + 280);
+      const close = Math.max(0, 1 - d / RANGE);
+      const gain = 0.055 * Math.pow(close, 1.4);
+      const wolf = isWolfForm(a);
+      audio.footstep(wolf ? gain * 1.15 : gain, wolf ? 0.8 : (a.seat % 2 ? 1.05 : 0.95), wolf ? 0.8 : 0);
+    }
   }
 
   /**
