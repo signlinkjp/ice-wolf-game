@@ -3,7 +3,8 @@
  *
  *   IW-3  試合後にだけ狼の正体が出る（プレイ中・HUD には出さない）
  *   IW-1  内壁も遮蔽フェードの対象として登録される
- *   IW-4  aquarium の tank / coral / fish とマンタが撞蔽フェードの対象
+ *   IW-4  aquarium の tank / coral / fish は遮蔽フェードの対象
+ *   IW-4b マンタは意図的な視界遮断ギミックなので、フェード対象に戻さない
  *   IW-2  足音は audio.js の合成で、自分の歩行と近くの気配だけ
  *
  * 描画そのものは Playwright の実画面確認で見る。ここでは DOM なしで確かめ
@@ -113,15 +114,25 @@ test('IW-1: inner walls are registered as camera occluders with their own materi
   assert.ok(src.includes('stripeMat.clone()'), 'inner wall owns its stripe material');
 });
 
-test('IW-4: aquarium tank, coral, fish and the moving manta are fade-only occluders', async () => {
+test('IW-4: aquarium tank, coral and fish are fade-only occluders', async () => {
   const src = await read('src/render/stage3d.js');
   assert.match(src, /p\.type === 'tank'\)[^\n]*fadeOnly: true/);
   assert.match(src, /p\.type === 'coral'\)[^\n]*fadeOnly: true/);
   assert.match(src, /p\.type === 'fish'\)[^\n]*fadeOnly: true/);
-  assert.match(src, /const mantaSolid = \{[^\n]*fadeOnly: true/);
-  assert.match(src, /mantaSolid\.x = manta\.position\.x/);
-  assert.match(src, /mantaSolid\.z = manta\.position\.z/);
-  assert.ok(src.includes('if (show.occluders) occluders.push(...show.occluders)'), 'manta occluder reaches the stage');
+});
+
+test('IW-4b: the manta stays opaque — it is the aquarium\'s sight-blocking gimmick, not a fade occluder', async () => {
+  // でいのスタジオ指摘の訂正: 3D のマンタが横切る間はわざと見えづらくする設計。
+  // だから stage の occluder には登録しない（動く occluder の跡も残さない）。
+  const src = await read('src/render/stage3d.js');
+  assert.ok(!src.includes('mantaSolid'), 'no moving manta occluder');
+  assert.ok(!src.includes('show.occluders'), 'the show no longer hands an occluder to the stage');
+  assert.ok(!/manta[^\n]*fadeOnly/.test(src), 'the manta is never faded');
+  // The manta itself is still drawn and swims on its cycle.
+  assert.match(src, /manta\.position\.set\(-54 \+ phase \* 64/);
+  // And the camera boom still refuses every fade-only occluder (tank/coral/fish).
+  const view = await read('src/render/view.js');
+  assert.ok(view.includes('|| s.fadeOnly) continue'), 'fade-only occluders never move the camera boom');
 });
 
 test('IW-4: the fade keeps each material\'s own opacity and transparency', async () => {
@@ -129,7 +140,6 @@ test('IW-4: the fade keeps each material\'s own opacity and transparency', async
   assert.ok(view.includes('m.userData.occlBase ?? 1'), 'base opacity');
   assert.ok(view.includes('m.userData.occlTransparent === true'), 'original transparency kept');
   assert.ok(view.includes('m.opacity = s.fade * base'), 'fade multiplies the base');
-  assert.ok(view.includes('|| s.fadeOnly) continue'), 'fade-only occluders never move the camera boom');
 });
 
 /* ---------------- IW-2 ---------------- */

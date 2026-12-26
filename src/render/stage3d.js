@@ -1069,24 +1069,6 @@ function makeShow(stage) {
     manta.position.set(HALL_CENTRE_LOCAL(1) - 20, 3.4, 0);
     group.add(manta);
     show.manta = manta;
-    // でいのスタジオ IW-4: the giant manta swims between the camera and the rink
-    // (y ≈ 3.2 m) and used to hide the player's body. It is a fade-only
-    // occluder whose footprint follows it every frame; when it crosses the
-    // line between the camera and the player it turns see-through.
-    const mantaSolid = { x: 0, z: 0, hw: 3.4, hd: 3.0, h: 4.4, mats: [], fade: 1, fadeOnly: true };
-    manta.traverse((o) => {
-      if (!o.isMesh) return;
-      const list = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of list) {
-        if (!m || !m.color || mantaSolid.mats.includes(m)) continue;
-        if (m.userData.occlBase === undefined) {
-          m.userData.occlBase = m.opacity;
-          m.userData.occlTransparent = Boolean(m.transparent);
-        }
-        mantaSolid.mats.push(m);
-      }
-    });
-    show.occluders = [{ solid: mantaSolid }];
     const pod = makeSeaPod();
     group.add(pod.group);
     show.pod = pod;
@@ -1096,8 +1078,6 @@ function makeShow(stage) {
       const time = now / 1000;
       const phase = (time * 0.12) % 1;
       manta.position.set(-54 + phase * 64, 3.2 + Math.sin(time * 0.8) * 0.35, Math.sin(time * 0.5) * 6);
-      mantaSolid.x = manta.position.x;
-      mantaSolid.z = manta.position.z;
       manta.rotation.y = Math.PI / 2 + Math.sin(time * 0.4) * 0.25;
       manta.rotation.z = Math.sin(time * 1.4) * (on ? 0.22 : 0.08);
       if (on) {
@@ -1846,8 +1826,6 @@ export function buildStage(stage) {
   }
   const show = makeShow(stage);
   group.add(show.group);
-  // でいのスタジオ IW-4: the aquarium's manta carries its own moving occluder.
-  if (show.occluders) occluders.push(...show.occluders);
 
   // School shutters: a real door that falls across the corridor. It sits high
   // in its frame while the corridor is open and slams down when the chime ends
