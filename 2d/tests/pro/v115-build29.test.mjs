@@ -490,7 +490,7 @@ test('the pan hint is in twelve languages, and Japanese is the only one with kan
 });
 
 /* ------------------------------------------------------------------ the build */
-test('the app is 1.3.1 (47) on every side, and npm test runs this file', () => {
+test('the app is 1.3.2 (48) on every side, and npm test runs this file', () => {
   /* The two features of this build first shipped as 29; the camera read a game
    * variable instead of the scene variable, so 29 was superseded (30 was
    * cancelled mid-upload, 31 carries the fix and the share/rejoin work of

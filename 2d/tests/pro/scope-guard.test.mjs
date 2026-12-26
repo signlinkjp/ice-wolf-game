@@ -207,9 +207,9 @@ test('the branch only touches the files the v1.1.0 work owns', { skip }, () => {
   for (const file of frozen) assert.equal(diff.includes(file), false, `${file} is a 1.0.0 asset and is untouched`);
 });
 
-test('the version is 1.3.1 (47) in one place on every side, on a build after 1.0.0', () => {
+test('the version is 1.3.2 (48) in one place on every side, on a build after 1.0.0', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.3.1', 'package.json');
+  assert.equal(pkg.version, '1.3.2', 'package.json');
   assert.ok(pkg.scripts?.test?.includes('node --test'), 'npm test runs the test suite');
   for (const file of ['v110-stage.test.mjs', 'v110-match.test.mjs', 'v110-online.test.mjs', 'v110-sync.test.mjs']) {
     assert.ok(pkg.scripts.test.includes(file), `npm test runs ${file}`);
@@ -222,7 +222,7 @@ test('the version is 1.3.1 (47) in one place on every side, on a build after 1.0
   assert.equal(new Set(builds).size, 1, 'the build number is the same in both configurations');
   assert.ok(Number(builds[0]) > 12, `the build number goes past the 1.0.0 builds: ${builds[0]}`);
 
-  /* Build 47: the app ships 1.3.1 (47) while the GDevelop project itself stays
+  /* Build 48: the app ships 1.3.2 (48) while the GDevelop project itself stays
    * at 1.1.1 - the 2D game is one mode of that app, unchanged. */
   const verify = fs.readFileSync(path.join(repoRoot, 'scripts/ios/verify-ios-project.py'), 'utf8');
   assert.ok(verify.includes(`DEFAULT_MARKETING_VERSION = "${pkg.version}"`), `the verifier defaults to ${pkg.version}`);
