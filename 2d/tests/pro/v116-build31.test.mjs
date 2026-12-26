@@ -361,7 +361,7 @@ test('the share and rejoin lines are in twelve languages, and only Japanese has 
 });
 
 /* ------------------------------------------------------------------ the build */
-test('the app is 1.3.2 (48) on every side, and npm test runs this file', () => {
+test('the app is 1.3.2 (49) on every side, and npm test runs this file', () => {
   const pbx = fs.readFileSync(path.join(repoRoot, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
   const builds = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = ([^;]+);/g)].map((match) => match[1]);
   assert.equal(new Set(builds).size, 1, 'both configurations carry one build number');

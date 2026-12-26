@@ -15,7 +15,7 @@
  */
 
 export const VERSION = '1.3.2';
-export const BUILD = 48;
+export const BUILD = 49;
 
 export const LANG_ORDER = ['ja', 'en', 'zh-Hans', 'zh-Hant', 'ko', 'es', 'fr', 'de', 'pt', 'it', 'hi', 'id'];
 

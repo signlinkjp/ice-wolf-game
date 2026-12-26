@@ -30,16 +30,16 @@ async function sourceFiles(dir = 'src') {
 test('version, bundle id and product id are the shipping ones', () => {
   /* Build 47: one app, two games - 2D classic (free) + 3D adventure (PRO). */
   assert.equal(APP.version, '1.3.2');
-  assert.equal(APP.build, 48);
+  assert.equal(APP.build, 49);
   assert.equal(APP.bundleId, 'jp.signlink.IceWolf');
   assert.equal(APP.productId, 'jp.signlink.IceWolf.pro');
 });
 
-test('the iOS project carries 1.3.2 / 48 and the bundle id', async () => {
+test('the iOS project carries 1.3.2 / 49 and the bundle id', async () => {
   const pbx = await read('ios/App/App.xcodeproj/project.pbxproj');
   const builds = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]);
   const versions = [...pbx.matchAll(/MARKETING_VERSION = ([\d.]+);/g)].map((m) => m[1]);
-  assert.deepEqual(builds, ['48', '48']);
+  assert.deepEqual(builds, ['49', '49']);
   assert.deepEqual(versions, ['1.3.2', '1.3.2']);
   assert.equal((pbx.match(/PRODUCT_BUNDLE_IDENTIFIER = jp\.signlink\.IceWolf;/g) || []).length, 2);
   const cap = await read('capacitor.config.ts');
@@ -163,7 +163,7 @@ test('the built web layer is complete and self-contained', async () => {
   const main = await read('www3d/src/main.js');
   assert.ok(!/https?:\/\/[^'"\s]+\.(js|css)/.test(main), 'no remote script/style');
   const info = JSON.parse(await read('www3d/build-info.json'));
-  assert.equal(info.build, 48);
+  assert.equal(info.build, 49);
 });
 
 test('the workflow the owner pastes builds Three.js, not GDevelop', async () => {
